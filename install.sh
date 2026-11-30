@@ -9463,8 +9463,8 @@ ipv6Routing() {
 
         echoContent red "=============================================================="
         echoContent yellow "# 注意事项\n"
-        echoContent yellow "1.全局激活期间会优先于已有分流与黑名单规则（原规则保留，取消全局后自动恢复）"
-        echoContent yellow "2.如仅需部分域名走 IPv6，请选择菜单 2 添加域名分流\n"
+        echoContent yellow "1.全局激活期间会优先于已有分流与黑名单规则（WARP/黑名单/白名单原规则保留，取消后自动恢复）"
+        echoContent yellow "2.注意：菜单 4 为卸载整个 IPv6 分流（含原 IPv6 域名规则）；仅部分域名走 IPv6 请选菜单 2\n"
         read -r -p "是否确认设置？[y/n]:" IPv6OutStatus
 
         if [[ "${IPv6OutStatus}" == "y" ]]; then
@@ -10326,11 +10326,12 @@ probeWarpExitIP() {
         return 1
     fi
 
-    local tmpDir
+    local tmpDir probePid=""
     tmpDir=$(mktemp -d /tmp/v2ray-agent-warp-probe.XXXXXX) || {
         echoContent red "   [${coreKind} 实测] 创建临时目录失败"
         return 1
     }
+    trap 'kill "${probePid:-}" >/dev/null 2>&1 || true; rm -rf "${tmpDir:-}"' INT TERM
 
     local binPath="" strat="ipv4_only"
     [[ "${type}" == "IPv6" ]] && strat="ipv6_only"
@@ -10339,6 +10340,7 @@ probeWarpExitIP() {
         binPath="/etc/v2ray-agent/xray/xray"
         local wgFile="${configPath}wireguard_out_${type}.json"
         if [[ ! -x "${binPath}" || ! -f "${wgFile}" ]]; then
+            trap - INT TERM
             rm -rf "${tmpDir}"
             echoContent yellow "   [Xray 实测] 跳过（未找到核心或 ${wgFile}）"
             return 0
@@ -10349,6 +10351,7 @@ probeWarpExitIP() {
             inbounds: [{listen: "127.0.0.1", port: $port, protocol: "socks", settings: {auth: "noauth"}}],
             outbounds: [ ($wg[0].outbounds[0] | .settings.noKernelTun = true) ]
           }' >"${tmpDir}/probe.json"; then
+            trap - INT TERM
             rm -rf "${tmpDir}"
             echoContent red "   [Xray 实测] 构建临时探测配置失败"
             return 1
@@ -10357,6 +10360,7 @@ probeWarpExitIP() {
         binPath="/etc/v2ray-agent/sing-box/sing-box"
         local epFile="${singBoxConfigPath}wireguard_endpoints_${type}.json"
         if [[ ! -x "${binPath}" || ! -f "${epFile}" ]]; then
+            trap - INT TERM
             rm -rf "${tmpDir}"
             echoContent yellow "   [sing-box 实测] 跳过（未找到核心或 ${epFile}）"
             return 0
@@ -10369,16 +10373,17 @@ probeWarpExitIP() {
             endpoints: $ep[0].endpoints,
             route: {final: $wgTag, rules: [{action: "resolve", strategy: $strat}]}
           }' >"${tmpDir}/probe.json"; then
+            trap - INT TERM
             rm -rf "${tmpDir}"
             echoContent red "   [sing-box 实测] 构建临时探测配置失败"
             return 1
         fi
     else
+        trap - INT TERM
         rm -rf "${tmpDir}"
         return 1
     fi
 
-    local probePid=""
     "${binPath}" run -c "${tmpDir}/probe.json" >/dev/null 2>&1 &
     probePid=$!
 
@@ -10406,6 +10411,7 @@ probeWarpExitIP() {
 
     kill "${probePid}" >/dev/null 2>&1 || true
     wait "${probePid}" 2>/dev/null || true
+    trap - INT TERM
     rm -rf "${tmpDir}"
 
     if [[ -z "${traceOut}" ]]; then
@@ -10475,9 +10481,11 @@ showWarpStatus() {
         if [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}.json" ]]; then
             local sbStrat sbMode="未配置路由规则"
             sbStrat=$(jq -r '.endpoints[0].domain_resolver.strategy // "未设置"' "${singBoxConfigPath}wireguard_endpoints_${type}.json" 2>/dev/null)
-            if [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
+            if [[ -f "${singBoxConfigPath}00_0_warp_${type}_global_route.json" ]]; then
+                sbMode="WARP 全局模式"
+            elif [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
                 sbMode="按域名分流"
-            elif [[ ! -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
+            else
                 sbMode="WARP 全局模式"
             fi
             echoContent green "   端点文件: wireguard_endpoints_${type}.json | strategy=${sbStrat}"
@@ -10515,7 +10523,10 @@ showWireGuardDomain() {
 
     # sing-box
     if [[ -n "${singBoxConfigPath}" ]]; then
-        if [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
+        if [[ -f "${singBoxConfigPath}00_0_warp_${type}_global_route.json" ]]; then
+            echoContent yellow "sing-box"
+            echoContent green " ---> 已设置warp ${type}全局分流"
+        elif [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
             echoContent yellow "sing-box"
             jq -r -c '.route.rules[]' "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" | jq -r
         elif [[ ! -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" && -f "${singBoxConfigPath}wireguard_endpoints_${type}.json" ]]; then
@@ -10542,6 +10553,7 @@ addWireGuardRoute() {
     fi
     # sing-box
     if [[ -n "${singBoxConfigPath}" ]]; then
+        removeSingBoxConfig "00_0_warp_${type}_global_route"
 
         # rule
         addSingBoxRouteRule "wireguard_endpoints_${type}" "${domainList}" "wireguard_endpoints_${type}_route" "${writeMode}"
@@ -10717,29 +10729,38 @@ EOF
             fi
 
             if [[ -n "${singBoxConfigPath}" ]]; then
-
-                removeSingBoxConfig IPv4_out
-                removeSingBoxConfig IPv6_out
-                removeSingBoxConfig 01_direct_outbound
-
-                # 删除所有分流规则
-                removeSingBoxConfig wireguard_endpoints_IPv4_route
-                removeSingBoxConfig wireguard_endpoints_IPv6_route
-
-                removeSingBoxConfig IPv6_route
-                removeSingBoxConfig socks5_02_inbound_route
-
-                addSingBoxWireGuardEndpoints "${type}"
-                addWireGuardRoute "${type}" outboundTag ""
-                if [[ "${type}" == "IPv4" ]]; then
-                    removeSingBoxConfig wireguard_endpoints_IPv6
-                else
-                    removeSingBoxConfig wireguard_endpoints_IPv4
+                local otherType="IPv6" wgResolveStrategy="ipv4_only"
+                if [[ "${type}" == "IPv6" ]]; then
+                    otherType="IPv4"
+                    wgResolveStrategy="ipv6_only"
                 fi
-
-                # outbound
-                # addSingBoxOutbound "wireguard_out_${type}" "wireguard_out"
-
+                removeSingBoxConfig "00_0_warp_${otherType}_global_route"
+                addSingBoxWireGuardEndpoints "${type}"
+                addSingBoxOutbound "01_direct_outbound"
+                cat <<EOF >"${singBoxConfigPath}00_0_warp_${type}_global_route.json"
+{
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "socks5_inbound"
+        ],
+        "invert": true,
+        "action": "resolve",
+        "strategy": "${wgResolveStrategy}"
+      },
+      {
+        "inbound": [
+          "socks5_inbound"
+        ],
+        "invert": true,
+        "action": "route",
+        "outbound": "wireguard_endpoints_${type}"
+      }
+    ]
+  }
+}
+EOF
             fi
 
             echoContent green " ---> WARP全局出站设置完毕"
@@ -10759,7 +10780,9 @@ EOF
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
+            removeSingBoxConfig "00_0_warp_${type}_global_route"
             removeSingBoxConfig "wireguard_endpoints_${type}_route"
+            rm -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.domains"
 
             removeSingBoxConfig "wireguard_endpoints_${type}"
             addSingBoxOutbound "01_direct_outbound"
@@ -12948,6 +12971,7 @@ removeSocks5Routing() {
         if [[ "${coreInstallType}" == "1" ]]; then
             removeXrayOutbound socks5_outbound
             unInstallRouting socks5_outbound outboundTag
+            rm -f /etc/v2ray-agent/xray/conf/zz_socks5_routes.json /etc/v2ray-agent/xray/conf/zz_socks5_outbounds_tail.json
             addXrayOutbound z_direct_outbound
         fi
 
@@ -16111,7 +16135,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr15        快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr16        快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
