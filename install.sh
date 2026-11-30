@@ -4799,19 +4799,27 @@ addSingBoxRouteRule() {
     local domainList=$2
     # 路由文件名称
     local routingName=$3
+    local writeMode=${4:-ask}
     # 读取上次安装内容
-    if [[ -f "${singBoxConfigPath}${routingName}.domains" ]]; then
-        read -r -p "读取到上次的配置，是否保留 ？[y/n]:" historyRouteStatus
-        if [[ "${historyRouteStatus}" == "y" ]]; then
+    local shouldMergeHistory=false
+    if [[ "${writeMode}" == "append" ]]; then
+        shouldMergeHistory=true
+    elif [[ "${writeMode}" != "overwrite" ]]; then
+        if [[ -f "${singBoxConfigPath}${routingName}.domains" || -f "${singBoxConfigPath}${routingName}.json" ]]; then
+            read -r -p "读取到上次的配置，是否保留 ？[y/n]:" historyRouteStatus
+            if [[ "${historyRouteStatus}" == "y" ]]; then
+                shouldMergeHistory=true
+            fi
+        fi
+    fi
+    if [[ "${shouldMergeHistory}" == "true" ]]; then
+        if [[ -f "${singBoxConfigPath}${routingName}.domains" ]]; then
             local savedDomains
             savedDomains=$(paste -sd ',' "${singBoxConfigPath}${routingName}.domains" 2>/dev/null)
             if [[ -n "${savedDomains}" ]]; then
                 domainList="${domainList},${savedDomains}"
             fi
-        fi
-    elif [[ -f "${singBoxConfigPath}${routingName}.json" ]]; then
-        read -r -p "读取到上次的配置，是否保留 ？[y/n]:" historyRouteStatus
-        if [[ "${historyRouteStatus}" == "y" ]]; then
+        elif [[ -f "${singBoxConfigPath}${routingName}.json" ]]; then
             domainList="${domainList},$(jq -rc '.route.rules[0].rule_set[]?' "${singBoxConfigPath}${routingName}.json" 2>/dev/null | sed -E "s/_${routingName}\$//" | awk -F "[_]" '{print $1}' | paste -sd ',')"
             domainList="${domainList},$(jq -rc '.route.rules[0].domain_regex[]?' "${singBoxConfigPath}${routingName}.json" 2>/dev/null | sed -E 's/^\.\*//; s/\.\*$//; s/^\^\(\[a-zA-Z0-9_-\]\+\\\.\)\*//; s/\\//g; s/\.+$//' | paste -sd ',')"
         fi
@@ -10020,6 +10028,7 @@ addXrayRouting() {
     local type=$2   # outboundTag/inboundTag
     local domain=$3 # 域名
     local rulePosition=$4
+    local writeMode=${5:-append}
 
     if [[ -z "${tag}" || -z "${type}" || -z "${domain}" ]]; then
         echoContent red " ---> 参数错误"
@@ -10045,13 +10054,17 @@ addXrayRouting() {
 EOF
     fi
     local routingRule=
-    routingRule=$(jq -r ".routing.rules[]|select(.outboundTag==\"${tag}\" and (.protocol == null) and (.inboundTag == null) and (.ip == null) and (.network == null))" ${configPath}09_routing.json)
+    if [[ "${writeMode}" != "overwrite" ]]; then
+        routingRule=$(jq -r ".routing.rules[]|select(.outboundTag==\"${tag}\" and (.protocol == null) and (.inboundTag == null) and (.ip == null) and (.network == null))" ${configPath}09_routing.json)
+    fi
 
     if [[ -z "${routingRule}" ]]; then
         routingRule="{\"type\": \"field\",\"domain\": [],\"outboundTag\": \"${tag}\"}"
     fi
 
     while read -r line; do
+        line=$(echo "${line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [[ -z "${line}" ]] && continue
         local matchedRuleValue
         matchedRuleValue=$(getDLCMatchedRuleValue "${line}" "/etc/v2ray-agent/xray")
         if echo "${routingRule}" | jq -e --arg rule "${matchedRuleValue}" '(.domain // []) | index($rule) != null' >/dev/null; then
@@ -10287,6 +10300,199 @@ installWarpReg() {
     fi
 }
 
+# 实时探测 WARP 隧道连通性与真实出口 IP（临时 loopback SOCKS5 探针，不扰动现网服务与路由表）
+probeWarpExitIP() {
+    local type=$1
+    local coreKind=$2
+    local testPort="" candidate
+    for ((candidate = 38100; candidate <= 38120; candidate++)); do
+        if command -v ss >/dev/null 2>&1; then
+            if ! ss -tln 2>/dev/null | grep -qE "[:.]${candidate}([[:space:]]|$)"; then
+                testPort=${candidate}
+                break
+            fi
+        elif command -v lsof >/dev/null 2>&1; then
+            if ! lsof -iTCP:"${candidate}" -sTCP:LISTEN >/dev/null 2>&1; then
+                testPort=${candidate}
+                break
+            fi
+        else
+            testPort=${candidate}
+            break
+        fi
+    done
+    if [[ -z "${testPort}" ]]; then
+        echoContent red "   [${coreKind} 实测] 未找到可用回环测试端口"
+        return 1
+    fi
+
+    local tmpDir
+    tmpDir=$(mktemp -d /tmp/v2ray-agent-warp-probe.XXXXXX) || {
+        echoContent red "   [${coreKind} 实测] 创建临时目录失败"
+        return 1
+    }
+
+    local binPath="" strat="ipv4_only"
+    [[ "${type}" == "IPv6" ]] && strat="ipv6_only"
+
+    if [[ "${coreKind}" == "xray" ]]; then
+        binPath="/etc/v2ray-agent/xray/xray"
+        local wgFile="${configPath}wireguard_out_${type}.json"
+        if [[ ! -x "${binPath}" || ! -f "${wgFile}" ]]; then
+            rm -rf "${tmpDir}"
+            echoContent yellow "   [Xray 实测] 跳过（未找到核心或 ${wgFile}）"
+            return 0
+        fi
+        if ! jq -n --argjson port "${testPort}" --slurpfile wg "${wgFile}" '
+          {
+            log: {loglevel: "none"},
+            inbounds: [{listen: "127.0.0.1", port: $port, protocol: "socks", settings: {auth: "noauth"}}],
+            outbounds: [ ($wg[0].outbounds[0] | .settings.noKernelTun = true) ]
+          }' >"${tmpDir}/probe.json"; then
+            rm -rf "${tmpDir}"
+            echoContent red "   [Xray 实测] 构建临时探测配置失败"
+            return 1
+        fi
+    elif [[ "${coreKind}" == "sing-box" ]]; then
+        binPath="/etc/v2ray-agent/sing-box/sing-box"
+        local epFile="${singBoxConfigPath}wireguard_endpoints_${type}.json"
+        if [[ ! -x "${binPath}" || ! -f "${epFile}" ]]; then
+            rm -rf "${tmpDir}"
+            echoContent yellow "   [sing-box 实测] 跳过（未找到核心或 ${epFile}）"
+            return 0
+        fi
+        if ! jq -n --argjson port "${testPort}" --arg wgTag "wireguard_endpoints_${type}" --arg strat "${strat}" --slurpfile ep "${epFile}" '
+          {
+            log: {disabled: true},
+            dns: {servers: [{tag: "local", type: "local"}]},
+            inbounds: [{type: "socks", tag: "socks-probe", listen: "127.0.0.1", listen_port: $port}],
+            endpoints: $ep[0].endpoints,
+            route: {final: $wgTag, rules: [{action: "resolve", strategy: $strat}]}
+          }' >"${tmpDir}/probe.json"; then
+            rm -rf "${tmpDir}"
+            echoContent red "   [sing-box 实测] 构建临时探测配置失败"
+            return 1
+        fi
+    else
+        rm -rf "${tmpDir}"
+        return 1
+    fi
+
+    local probePid=""
+    "${binPath}" run -c "${tmpDir}/probe.json" >/dev/null 2>&1 &
+    probePid=$!
+
+    local i ready=false
+    for ((i = 0; i < 10; i++)); do
+        if ! kill -0 "${probePid}" 2>/dev/null; then
+            break
+        fi
+        if command -v ss >/dev/null 2>&1; then
+            if ss -tln 2>/dev/null | grep -qE "127\.0\.0\.1:${testPort}([[:space:]]|$)"; then
+                ready=true
+                break
+            fi
+        elif [[ ${i} -ge 3 ]]; then
+            ready=true
+            break
+        fi
+        sleep 0.3
+    done
+
+    local traceOut=""
+    if [[ "${ready}" == "true" ]] && kill -0 "${probePid}" 2>/dev/null; then
+        traceOut=$(curl -sS -m 10 --socks5-hostname "127.0.0.1:${testPort}" "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null || true)
+    fi
+
+    kill "${probePid}" >/dev/null 2>&1 || true
+    wait "${probePid}" 2>/dev/null || true
+    rm -rf "${tmpDir}"
+
+    if [[ -z "${traceOut}" ]]; then
+        echoContent red "   [${coreKind} 实测] 探测失败：WARP 隧道未能连通 Cloudflare（请检查 endpoint 连通性或目标地址族）"
+        return 1
+    fi
+
+    local warpVal warpIp warpLoc warpColo
+    warpVal=$(echo "${traceOut}" | awk -F= '/^warp=/{print $2}' | head -1)
+    warpIp=$(echo "${traceOut}" | awk -F= '/^ip=/{print $2}' | head -1)
+    warpLoc=$(echo "${traceOut}" | awk -F= '/^loc=/{print $2}' | head -1)
+    warpColo=$(echo "${traceOut}" | awk -F= '/^colo=/{print $2}' | head -1)
+
+    if [[ "${warpVal}" == "on" || "${warpVal}" == "plus" ]]; then
+        echoContent green "   [${coreKind} 实测] 隧道状态: warp=${warpVal} | 出口 IP: ${warpIp:-未知} (地区: ${warpLoc:-未知}, 节点: ${warpColo:-未知})"
+    else
+        echoContent yellow "   [${coreKind} 实测] 隧道返回 warp=${warpVal:-未知} | 出口 IP: ${warpIp:-未知} (未确认走通 WARP)"
+    fi
+}
+
+# 展示 WARP 运行状态、隧道出口 IP 与已分流域名
+showWarpStatus() {
+    local type=$1
+    echoContent skyBlue "\n==================== WARP ${type} 分流状态诊断 ===================="
+
+    local hostIPv4 hostIPv6
+    hostIPv4=$(curl -4 -s -m 4 "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null | awk -F= '/^ip=/{print $2}' | head -1)
+    hostIPv6=$(curl -6 -s -m 4 "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null | awk -F= '/^ip=/{print $2}' | head -1)
+    echoContent white "  宿主机直连 IPv4 : ${hostIPv4:-无/不可达}"
+    echoContent white "  宿主机直连 IPv6 : ${hostIPv6:-无/不可达}"
+
+    if [[ -s "/etc/v2ray-agent/warp/config" ]]; then
+        local wgAddr="172.16.0.2/32"
+        [[ "${type}" == "IPv6" ]] && wgAddr="${addressWarpReg}/128"
+        echoContent white "  WARP 隧道内网 IP : ${wgAddr} (凭证已就绪)"
+    else
+        echoContent yellow "  WARP 凭证状态   : 未找到 /etc/v2ray-agent/warp/config"
+    fi
+
+    if [[ "${coreInstallType}" == "1" ]]; then
+        echoContent skyBlue "\n  [Xray-core 侧]"
+        if [[ -f "${configPath}wireguard_out_${type}.json" ]]; then
+            local xStrat xNoTun xMode="未配置路由规则"
+            xStrat=$(jq -r '.outbounds[0].targetStrategy // "未设置"' "${configPath}wireguard_out_${type}.json" 2>/dev/null)
+            xNoTun=$(jq -r 'if .outbounds[0].settings.noKernelTun == true then "true" else "false" end' "${configPath}wireguard_out_${type}.json" 2>/dev/null)
+            if [[ -f "${configPath}09_routing.json" ]]; then
+                if jq -e ".routing.rules[]? | select(.outboundTag==\"wireguard_out_${type}\" and (.domain == null) and (.ip == null) and (.network == \"tcp,udp\"))" "${configPath}09_routing.json" >/dev/null 2>&1; then
+                    xMode="WARP 全局模式"
+                else
+                    local xDomCount
+                    xDomCount=$(jq -r "[.routing.rules[]? | select(.outboundTag==\"wireguard_out_${type}\" and .domain != null) | .domain[]] | length" "${configPath}09_routing.json" 2>/dev/null)
+                    if [[ -n "${xDomCount}" && "${xDomCount}" != "0" ]]; then
+                        xMode="按域名分流 (${xDomCount} 条)"
+                    fi
+                fi
+            fi
+            echoContent green "   出站文件: wireguard_out_${type}.json | targetStrategy=${xStrat} | noKernelTun=${xNoTun}"
+            echoContent green "   分流模式: ${xMode}"
+            probeWarpExitIP "${type}" "xray"
+        else
+            echoContent yellow "   未安装 Xray wireguard_out_${type} 出站"
+        fi
+    fi
+
+    if [[ -n "${singBoxConfigPath}" ]]; then
+        echoContent skyBlue "\n  [sing-box 侧]"
+        if [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}.json" ]]; then
+            local sbStrat sbMode="未配置路由规则"
+            sbStrat=$(jq -r '.endpoints[0].domain_resolver.strategy // "未设置"' "${singBoxConfigPath}wireguard_endpoints_${type}.json" 2>/dev/null)
+            if [[ -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
+                sbMode="按域名分流"
+            elif [[ ! -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json" ]]; then
+                sbMode="WARP 全局模式"
+            fi
+            echoContent green "   端点文件: wireguard_endpoints_${type}.json | strategy=${sbStrat}"
+            echoContent green "   分流模式: ${sbMode}"
+            probeWarpExitIP "${type}" "sing-box"
+        else
+            echoContent yellow "   未安装 sing-box wireguard_endpoints_${type} 端点"
+        fi
+    fi
+
+    echoContent skyBlue "\n  [当前已配置域名列表]"
+    showWireGuardDomain "${type}"
+    echoContent red "=================================================================="
+}
+
 # 展示warp分流域名
 showWireGuardDomain() {
     local type=$1
@@ -10327,17 +10533,18 @@ addWireGuardRoute() {
     local type=$1
     local tag=$2
     local domainList=$3
+    local writeMode=${4:-append}
     # xray
     if [[ "${coreInstallType}" == "1" ]]; then
 
-        addXrayRouting "wireguard_out_${type}" "${tag}" "${domainList}" "top"
+        addXrayRouting "wireguard_out_${type}" "${tag}" "${domainList}" "top" "${writeMode}"
         addXrayOutbound "wireguard_out_${type}"
     fi
     # sing-box
     if [[ -n "${singBoxConfigPath}" ]]; then
 
         # rule
-        addSingBoxRouteRule "wireguard_endpoints_${type}" "${domainList}" "wireguard_endpoints_${type}_route"
+        addSingBoxRouteRule "wireguard_endpoints_${type}" "${domainList}" "wireguard_endpoints_${type}_route" "${writeMode}"
         # addSingBoxOutbound "wireguard_out_${type}" "wireguard_out"
         if [[ -n "${domainList}" ]]; then
             addSingBoxOutbound "01_direct_outbound"
@@ -10397,8 +10604,8 @@ warpRoutingReg() {
     echoContent skyBlue "\n进度  $1/${totalProgress} : WARP分流[第三方]"
     echoContent red "=============================================================="
 
-    echoContent yellow "1.查看已分流域名"
-    echoContent yellow "2.添加域名"
+    echoContent yellow "1.查看WARP状态、出口IP与已分流域名"
+    echoContent yellow "2.添加或覆盖分流域名"
     echoContent yellow "3.设置WARP全局"
     echoContent yellow "4.卸载WARP分流"
     echoContent skyBlue "--------------------------------------------------------------"
@@ -10436,11 +10643,30 @@ warpRoutingReg() {
     fi
 
     if [[ "${warpStatus}" == "1" ]]; then
-        showWireGuardDomain "${type}"
+        showWarpStatus "${type}"
         read -r -p "按回车键返回 WARP 分流菜单..." _
         warpRoutingReg "$1" "${type}"
         return 0
     elif [[ "${warpStatus}" == "2" ]]; then
+        local hasExistingWarp=false writeMode="append" warpWriteChoice=""
+        if [[ "${coreInstallType}" == "1" && -f "${configPath}09_routing.json" ]] &&
+            jq -e ".routing.rules[]? | select(.outboundTag==\"wireguard_out_${type}\" and (.protocol == null) and (.inboundTag == null) and (.ip == null) and (.network == null))" "${configPath}09_routing.json" >/dev/null 2>&1; then
+            hasExistingWarp=true
+        elif [[ -n "${singBoxConfigPath}" && (-f "${singBoxConfigPath}wireguard_endpoints_${type}_route.domains" || -f "${singBoxConfigPath}wireguard_endpoints_${type}_route.json") ]]; then
+            hasExistingWarp=true
+        fi
+        if [[ "${hasExistingWarp}" == "true" ]]; then
+            echoContent yellow "\n检测到已有 WARP ${type} 分流域名："
+            showWireGuardDomain "${type}"
+            echoContent yellow "\n请选择写入模式："
+            echoContent green  "  1. 追加到现有列表 [默认]"
+            echoContent yellow "  2. 覆盖写入 (清空旧列表并替换为本次录入)"
+            read -r -p "请选择 [1-2]: " warpWriteChoice
+            if [[ "${warpWriteChoice}" == "2" ]]; then
+                writeMode="overwrite"
+            fi
+        fi
+
         echoContent yellow "# 注意事项"
         echoContent yellow "# 支持sing-box、Xray-core"
         echoContent yellow "# 录入示例：google（匹配全套 geosite:google，含 googleapis.com）；google.com（仅匹配 *.google.com），多条用英文逗号分隔"
@@ -10451,15 +10677,15 @@ warpRoutingReg() {
             warpRoutingReg "$1" "${type}"
             return 0
         fi
-        addWireGuardRoute "${type}" outboundTag "${domainList}"
-        echoContent green " ---> 添加完毕"
+        addWireGuardRoute "${type}" outboundTag "${domainList}" "${writeMode}"
+        echoContent green " ---> 操作完毕 (${writeMode})"
 
     elif [[ "${warpStatus}" == "3" ]]; then
 
         echoContent red "=============================================================="
         echoContent yellow "# 注意事项\n"
-        echoContent yellow "1.会删除所有设置的分流规则"
-        echoContent yellow "2.会删除除WARP[第三方]之外的所有出站规则\n"
+        echoContent yellow "1.全局激活期间会优先于已有分流与黑名单规则（Xray 保留原规则，取消全局后恢复）"
+        echoContent yellow "2.如仅需部分域名走 WARP，请选择菜单 2 添加或覆盖域名\n"
         read -r -p "是否确认设置？[y/n]:" warpOutStatus
 
         if [[ "${warpOutStatus}" == "y" ]]; then
@@ -15885,7 +16111,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr14        快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr15        快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
