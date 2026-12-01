@@ -14391,7 +14391,8 @@ addOtherSubscribe() {
             echoContent red " ---> 别名不合法，仅支持字母、数字、点、下划线和连字符"
             return 0
         fi
-        if [[ -f "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl" ]] && grep -qE "(\|${serverAlias}\$|:${serverAlias}(:http)?\$)" /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl; then
+        local escapedAliasRegex="${serverAlias//./\\.}"
+        if [[ -f "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl" ]] && grep -qE "(\|${escapedAliasRegex}\$|:${escapedAliasRegex}(:http)?\$)" /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl; then
             echoContent red " ---> 别名 [${serverAlias}] 已被其他远程订阅占用，请更换别名避免节点重名"
             return 0
         fi

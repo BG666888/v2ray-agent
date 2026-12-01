@@ -9,7 +9,7 @@
 [![Official Website](https://img.shields.io/badge/Website-v2ray--agent.com-blue)](https://www.v2ray-agent.com/)
 [![English Version](https://img.shields.io/badge/English-Version-blue)](README_EN.md)
 
-An installation and management script for Xray-core and sing-box, with regular host deployment and standalone Docker Reality deployment.
+An installation and management script for Xray-core and sing-box.
 
 ## Features
 
@@ -20,13 +20,11 @@ An installation and management script for Xray-core and sing-box, with regular h
 *   **Subscription Support:** Generates and manages subscription links, including remote subscription configuration.
 *   **Traffic Routing:** Provides WARP/WireGuard (IPv4/IPv6), IPv6, SOCKS5, DNS, VMess+WS, and SNI reverse-proxy routing.
 *   **Network Policy Management:** Supports Hysteria2 port hopping, domain blacklists, and BT/P2P download restrictions.
-*   **Docker Reality:** Runs VLESS-Reality in Docker without a domain, with Vision, XHTTP, or combined modes and both interactive and CLI operation.
 *   **For more content, please visit the [Official Website](https://www.v2ray-agent.com/categories/jiao-cheng), [Backup](https://www.592083.com/categories/jiao-cheng)**
 
 ## Requirements
 
 *   **Regular installation:** Linux with root privileges; CentOS, Debian, Ubuntu, and Alpine are supported on amd64/x86_64 and arm64/aarch64.
-*   **Docker Reality:** Linux with root or sudo privileges and a running Docker daemon; the script can offer to install Docker interactively.
 
 ## Quick Start
 
@@ -43,14 +41,6 @@ After installation, run the following command to open the management menu again:
 ```
 vasma
 ```
-
-### Docker Reality
-
-```
-wget -P /root -N --no-check-certificate "https://raw.githubusercontent.com/mack-a/v2ray-agent/master/shell/docker_reality_en.sh" && chmod 700 /root/docker_reality_en.sh && /root/docker_reality_en.sh
-```
-
-The Docker launcher supports Reality Vision, Reality XHTTP, or both modes. After installation, run `vasmad` to reopen its menu. See the [Docker Reality guide](https://www.v2ray-agent.com/archives/019e1b57-92b3-70ab-8919-cdf8c0bb4fe9).
 
 ## Documentation and Guides
 
