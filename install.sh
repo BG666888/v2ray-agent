@@ -14330,7 +14330,13 @@ addSubscribeMenu() {
         fi
         local totalSubCount
         totalSubCount=$(wc -l < "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl" | tr -d '[:space:]')
-        awk '{print NR":"$0}' "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl"
+        awk -F '[|]' '{
+            if ($1 == "url") {
+                printf "%d: [链接] %s (%s://%s)\n", NR, $5, $2, $3
+            } else {
+                print NR ":" $0
+            }
+        }' "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl"
         read -r -p "请选择要删除的订阅编号 [1-${totalSubCount}，仅支持单个删除，输入 0 或留空取消]: " delSubscribeIndex
         if [[ "${delSubscribeIndex}" == "0" || -z "${delSubscribeIndex}" ]]; then
             addSubscribeMenu 1
@@ -14353,24 +14359,59 @@ addSubscribeMenu() {
         addSubscribeMenu 1
     fi
 }
-# 添加其他机器clashMeta订阅
+# 添加其他机器订阅（支持直接粘贴订阅链接免同salt合并，兼容旧版 域名:端口:别名）
 addOtherSubscribe() {
-    echoContent yellow "#注意事项:"
-    echoContent yellow "请仔细阅读以下文章： https://www.v2ray-agent.com/archives/1681804748677"
-    echoContent skyBlue "录入示例：www.v2ray-agent.com:443:vps1 (输入 0 或直接回车取消)\n"
-    read -r -p "请输入域名 端口 机器别名:" remoteSubscribeUrl
-    if [[ -z "${remoteSubscribeUrl}" || "${remoteSubscribeUrl}" == "0" ]]; then
+    echoContent yellow "# 注意事项:"
+    echoContent green  "1. [推荐] 直接粘贴另一台机器生成的任意一条订阅链接，无需相同 salt 或 email："
+    echoContent skyBlue "   示例: https://vps2.example.com:20533/s/clashMetaProfiles/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    echoContent yellow "2. [兼容旧版] 仍支持手动录入 域名:端口:别名（需双机 salt 与 email 一致）："
+    echoContent skyBlue "   示例: www.v2ray-agent.com:443:vps1 (输入 0 或直接回车取消)\n"
+    local rawInput="" remoteSubscribeUrl=""
+    read -r -p "请粘贴订阅链接 或 输入 域名:端口:别名:" rawInput
+    rawInput=$(echo "${rawInput}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    if [[ -z "${rawInput}" || "${rawInput}" == "0" ]]; then
         return 0
-    elif ! [[ "${remoteSubscribeUrl}" =~ ^([a-zA-Z0-9.-]+):([0-9]{1,5}):([A-Za-z0-9._-]+)$ ]]; then
-        echoContent red " ---> 规则不合法，格式应为 域名:端口:别名（别名仅支持字母/数字/._-）"
-        return 0
-    else
+    fi
+    mkdir -p /etc/v2ray-agent/subscribe_remote
+    chmod 700 /etc/v2ray-agent/subscribe_remote
+
+    if [[ "${rawInput}" =~ ^(https?)://([a-zA-Z0-9.-]+)(:([0-9]{1,5}))?/s/(clashMeta|clashMetaProfiles|default|sing-box|sing-box_profiles)/([a-fA-F0-9]{32})([/?#].*)?$ ]]; then
+        local rScheme="${BASH_REMATCH[1]}" rHost="${BASH_REMATCH[2]}" rPort="${BASH_REMATCH[4]}" rMd5="${BASH_REMATCH[6]}"
+        if [[ -z "${rPort}" ]]; then
+            [[ "${rScheme}" == "https" ]] && rPort="443" || rPort="80"
+        fi
+        if ((10#${rPort} < 1 || 10#${rPort} > 65535)); then
+            echoContent red " ---> 端口无效: ${rPort}（必须在 1-65535 之间）"
+            return 0
+        fi
+        local serverAlias=""
+        read -r -p "请输入节点前缀别名 (仅字母/数字/._-，直接回车默认 ${rHost}):" serverAlias
+        [[ -z "${serverAlias}" ]] && serverAlias="${rHost}"
+        if ! [[ "${serverAlias}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echoContent red " ---> 别名不合法，仅支持字母、数字、点、下划线和连字符"
+            return 0
+        fi
+        if [[ -f "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl" ]] && grep -qE "(\|${serverAlias}\$|:${serverAlias}(:http)?\$)" /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl; then
+            echoContent red " ---> 别名 [${serverAlias}] 已被其他远程订阅占用，请更换别名避免节点重名"
+            return 0
+        fi
+        local remoteKey="url|${rScheme}|${rHost}:${rPort}|${rMd5}|"
+        if [[ -f "/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl" ]] && grep -Fq "${remoteKey}" /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl; then
+            echoContent red " ---> 此订阅已添加"
+            return 0
+        fi
+        remoteSubscribeUrl="${remoteKey}${serverAlias}"
+        echo "${remoteSubscribeUrl}" >>/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl
+        chmod 600 /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl
+        echoContent green " ---> 已解析添加远程订阅: [${serverAlias}] ${rScheme}://${rHost}:${rPort}"
+        subscribe
+    elif [[ "${rawInput}" =~ ^([a-zA-Z0-9.-]+):([0-9]{1,5}):([A-Za-z0-9._-]+)$ ]]; then
+        remoteSubscribeUrl="${rawInput}"
         local remotePort="${BASH_REMATCH[2]}"
         if ((10#${remotePort} < 1 || 10#${remotePort} > 65535)); then
             echoContent red " ---> 端口无效: ${remotePort}（必须在 1-65535 之间）"
             return 0
         fi
-        mkdir -p /etc/v2ray-agent/subscribe_remote
         echo
         read -r -p "是否是HTTP订阅？[y/n]" httpSubscribeStatus
         if [[ "${httpSubscribeStatus}" == "y" ]]; then
@@ -14381,7 +14422,11 @@ addOtherSubscribe() {
             return 0
         fi
         echo "${remoteSubscribeUrl}" >>/etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl
+        chmod 600 /etc/v2ray-agent/subscribe_remote/remoteSubscribeUrl
         subscribe
+    else
+        echoContent red " ---> 格式不合法：请粘贴完整订阅链接（.../s/.../<32位ID>）或 域名:端口:别名"
+        return 0
     fi
 }
 # clashMeta配置文件
@@ -14949,82 +14994,128 @@ updateRemoteSubscribe() {
     local email=$2
     local publishPath=${3:-/etc/v2ray-agent/subscribe}
     while read -r line; do
-        local subscribeType=
-        subscribeType="https"
+        local isUrlMode=false
+        local subscribeType="https"
+        local serverAlias="" remoteUrl="" remoteTargetMD5="${emailMD5}"
 
-        local serverAlias=
-        serverAlias=$(echo "${line}" | awk -F "[:]" '{print $3}')
-
-        local remoteUrl=
-        remoteUrl=$(echo "${line}" | awk -F "[:]" '{print $1":"$2}')
-
-        local subscribeTypeRemote=
-        subscribeTypeRemote=$(echo "${line}" | awk -F "[:]" '{print $4}')
-
-        if [[ -n "${subscribeTypeRemote}" ]]; then
-            subscribeType="${subscribeTypeRemote}"
+        if [[ "${line}" == url\|* ]]; then
+            isUrlMode=true
+            subscribeType=$(echo "${line}" | awk -F '[|]' '{print $2}')
+            remoteUrl=$(echo "${line}" | awk -F '[|]' '{print $3}')
+            remoteTargetMD5=$(echo "${line}" | awk -F '[|]' '{print $4}')
+            serverAlias=$(echo "${line}" | awk -F '[|]' '{print $5}')
+        else
+            serverAlias=$(echo "${line}" | awk -F "[:]" '{print $3}')
+            remoteUrl=$(echo "${line}" | awk -F "[:]" '{print $1":"$2}')
+            local subscribeTypeRemote=""
+            subscribeTypeRemote=$(echo "${line}" | awk -F "[:]" '{print $4}')
+            if [[ -n "${subscribeTypeRemote}" ]]; then
+                subscribeType="${subscribeTypeRemote}"
+            fi
         fi
-        local clashMetaProxies=
+
         local escapedEmail escapedAlias
         escapedEmail=$(escapeSedRegex "${email}")
         escapedAlias=$(escapeSedReplacement "${serverAlias}")
 
-        clashMetaProxies=$(curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/clashMeta/${emailMD5}" | sed '/proxies:/d' | sed "s/\"${escapedEmail}/\"${escapedEmail}_${escapedAlias}/g")
-
-        if ! echo "${clashMetaProxies}" | grep -q "nginx" && [[ -n "${clashMetaProxies}" ]]; then
-            echo "${clashMetaProxies}" >>"${publishPath}/clashMeta/${emailMD5}"
-            echoContent green " ---> clashMeta订阅 ${remoteUrl}:${email} 更新成功"
-        else
-            echoContent red " ---> clashMeta订阅 ${remoteUrl}:${email}不存在"
+        local clashMetaRaw="" clashMetaProxies=""
+        clashMetaRaw=$(curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/clashMeta/${remoteTargetMD5}" 2>/dev/null | tr -d '\r' || true)
+        if [[ -n "${clashMetaRaw}" ]] && ! echo "${clashMetaRaw}" | grep -qiE '<html|nginx' && echo "${clashMetaRaw}" | grep -qE '^[[:space:]]*-[[:space:]]*name:'; then
+            if [[ "${isUrlMode}" == "true" ]]; then
+                clashMetaProxies=$(echo "${clashMetaRaw}" | sed '/^[[:space:]]*proxies:[[:space:]]*$/d' | sed -E "s/^([[:space:]]*-[[:space:]]*name:[[:space:]]*)\"/\1\"[${escapedAlias}] /; t; s/^([[:space:]]*-[[:space:]]*name:[[:space:]]*)'(.*)'([[:space:]]*)$/\1\"[${escapedAlias}] \2\"\3/; t; s/^([[:space:]]*-[[:space:]]*name:[[:space:]]*)(.+)$/\1\"[${escapedAlias}] \2\"/")
+            else
+                clashMetaProxies=$(echo "${clashMetaRaw}" | sed '/proxies:/d' | sed "s/\"${escapedEmail}/\"${escapedEmail}_${escapedAlias}/g")
+            fi
         fi
 
-        local default=
-        default=$(curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/default/${emailMD5}")
-
-        if ! echo "${default}" | grep -q "nginx" && [[ -n "${default}" ]]; then
-            local encodedEmail encodedAlias escapedEncodedEmail escapedEncodedAlias
-            encodedEmail=$(urlEncode "${email}")
-            encodedAlias=$(urlEncode "${serverAlias}")
-            escapedEncodedEmail=$(escapeSedRegex "${encodedEmail}")
-            escapedEncodedAlias=$(escapeSedReplacement "${encodedAlias}")
-            if [[ -n "${encodedEmail}" && "${encodedEmail}" != "${email}" ]]; then
-                default=$(echo "${default}" | base64 -d | sed -e "s|#${escapedEncodedEmail}|#${escapedEncodedEmail}_${escapedEncodedAlias}|g" -e "s|#${escapedEmail}|#${escapedEncodedEmail}_${escapedEncodedAlias}|g")
-            else
-                default=$(echo "${default}" | base64 -d | sed "s|#${escapedEmail}|#${escapedEmail}_${escapedEncodedAlias}|g")
-            fi
-            echo "${default}" >>"${publishPath}/default/${emailMD5}"
-
-            echoContent green " ---> 通用订阅 ${remoteUrl}:${email} 更新成功"
+        if [[ -n "${clashMetaProxies}" ]]; then
+            echo "${clashMetaProxies}" >>"${publishPath}/clashMeta/${emailMD5}"
+            echoContent green " ---> clashMeta订阅 ${remoteUrl} (${serverAlias}) 更新成功"
         else
-            echoContent red " ---> 通用订阅 ${remoteUrl}:${email} 不存在"
+            echoContent red " ---> clashMeta订阅 ${remoteUrl} (${serverAlias}) 不存在或拉取失败"
+        fi
+
+        local default=""
+        default=$(curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/default/${remoteTargetMD5}" 2>/dev/null || true)
+
+        if [[ -n "${default}" ]] && ! echo "${default}" | grep -qiE '<html|nginx'; then
+            local decodedDefault=""
+            decodedDefault=$(echo "${default}" | base64 -d 2>/dev/null | tr -d '\r' || true)
+            if [[ "${isUrlMode}" == "true" ]]; then
+                if [[ -n "${decodedDefault}" ]] && echo "${decodedDefault}" | grep -q '://'; then
+                    local encodedPrefix renamedDefault="" uriLine
+                    encodedPrefix=$(urlEncode "[${serverAlias}] ")
+                    while IFS= read -r uriLine; do
+                        [[ -z "${uriLine}" ]] && continue
+                        if [[ "${uriLine}" == vmess://* ]]; then
+                            local vPayload="${uriLine#vmess://}" vMod vJson vNewJson
+                            vMod=$((${#vPayload} % 4))
+                            if ((vMod == 2)); then
+                                vPayload="${vPayload}=="
+                            elif ((vMod == 3)); then
+                                vPayload="${vPayload}="
+                            fi
+                            vJson=$(echo "${vPayload}" | base64 -d 2>/dev/null || true)
+                            if [[ -n "${vJson}" ]] && vNewJson=$(echo "${vJson}" | jq -c --arg pfx "[${serverAlias}] " '.ps = ($pfx + (.ps // "vmess"))' 2>/dev/null); then
+                                uriLine="vmess://$(printf '%s' "${vNewJson}" | base64 -w 0)"
+                            fi
+                        elif [[ "${uriLine}" == *"#"* ]]; then
+                            local uriBase="${uriLine%#*}" uriFrag="${uriLine##*#}"
+                            uriLine="${uriBase}#${encodedPrefix}${uriFrag}"
+                        else
+                            uriLine="${uriLine}#${encodedPrefix}"
+                        fi
+                        renamedDefault+="${uriLine}"$'\n'
+                    done <<<"${decodedDefault}"
+                    printf '%s' "${renamedDefault}" >>"${publishPath}/default/${emailMD5}"
+                    echoContent green " ---> 通用订阅 ${remoteUrl} (${serverAlias}) 更新成功"
+                else
+                    echoContent red " ---> 通用订阅 ${remoteUrl} (${serverAlias}) 解析失败"
+                fi
+            else
+                local encodedEmail encodedAlias escapedEncodedEmail escapedEncodedAlias
+                encodedEmail=$(urlEncode "${email}")
+                encodedAlias=$(urlEncode "${serverAlias}")
+                escapedEncodedEmail=$(escapeSedRegex "${encodedEmail}")
+                escapedEncodedAlias=$(escapeSedReplacement "${encodedAlias}")
+                if [[ -n "${encodedEmail}" && "${encodedEmail}" != "${email}" ]]; then
+                    decodedDefault=$(echo "${decodedDefault}" | sed -e "s|#${escapedEncodedEmail}|#${escapedEncodedEmail}_${escapedEncodedAlias}|g" -e "s|#${escapedEmail}|#${escapedEncodedEmail}_${escapedEncodedAlias}|g")
+                else
+                    decodedDefault=$(echo "${decodedDefault}" | sed "s|#${escapedEmail}|#${escapedEmail}_${escapedEncodedAlias}|g")
+                fi
+                echo "${decodedDefault}" >>"${publishPath}/default/${emailMD5}"
+                echoContent green " ---> 通用订阅 ${remoteUrl}:${email} 更新成功"
+            fi
+        else
+            echoContent red " ---> 通用订阅 ${remoteUrl} (${serverAlias}) 不存在"
         fi
 
         local singBoxRemoteFile localMergedTmp localSingBoxFile
         localSingBoxFile="/etc/v2ray-agent/subscribe_local/sing-box/${email}"
         singBoxRemoteFile=$(mktemp) || return 1
-        if curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/sing-box_profiles/${emailMD5}" -o "${singBoxRemoteFile}" &&
+        if curl -fsSL --max-time 10 "${subscribeType}://${remoteUrl}/s/sing-box_profiles/${remoteTargetMD5}" -o "${singBoxRemoteFile}" &&
             jq -e 'type == "array"' "${singBoxRemoteFile}" >/dev/null 2>&1; then
             localMergedTmp=$(mktemp "${localSingBoxFile}.XXXXXX") || { rm -f "${singBoxRemoteFile}"; return 1; }
-            if [[ -f "${localSingBoxFile}" ]]; then
-                jq -s --arg email "${email}" --arg alias "${serverAlias}" '
-                    (.[0] // []) as $local |
-                    ((.[1] // []) | map(if ((.tag // "") | startswith($email)) then .tag = ($email + "_" + $alias + (.tag[($email | length):])) else . end)) as $remote |
-                    $local + $remote
-                ' "${localSingBoxFile}" "${singBoxRemoteFile}" >"${localMergedTmp}"
+            local jqFilter
+            if [[ "${isUrlMode}" == "true" ]]; then
+                jqFilter='if (.[0] | type == "array") and (.[1] | type == "array") then (.[0] + (.[1] | map(.tag = ("[" + $alias + "] " + (.tag // "node"))))) else map(.tag = ("[" + $alias + "] " + (.tag // "node"))) end'
             else
-                jq --arg email "${email}" --arg alias "${serverAlias}" '
-                    map(if ((.tag // "") | startswith($email)) then .tag = ($email + "_" + $alias + (.tag[($email | length):])) else . end)
-                ' "${singBoxRemoteFile}" >"${localMergedTmp}"
+                jqFilter='if (.[0] | type == "array") and (.[1] | type == "array") then (.[0] + (.[1] | map(if ((.tag // "") | startswith($email)) then .tag = ($email + "_" + $alias + (.tag[($email | length):])) else . end))) else map(if ((.tag // "") | startswith($email)) then .tag = ($email + "_" + $alias + (.tag[($email | length):])) else . end) end'
+            fi
+            if [[ -f "${localSingBoxFile}" ]]; then
+                jq -s --arg email "${email}" --arg alias "${serverAlias}" "${jqFilter}" "${localSingBoxFile}" "${singBoxRemoteFile}" >"${localMergedTmp}"
+            else
+                jq --arg email "${email}" --arg alias "${serverAlias}" "${jqFilter}" "${singBoxRemoteFile}" >"${localMergedTmp}"
             fi
             if [[ $? -eq 0 ]] && jq -e 'type == "array"' "${localMergedTmp}" >/dev/null 2>&1; then
                 mv -f "${localMergedTmp}" "${localSingBoxFile}"
-                echoContent green " ---> 通用订阅 ${remoteUrl}:${email} 更新成功"
+                echoContent green " ---> sing-box 订阅 ${remoteUrl} (${serverAlias}) 更新成功"
             else
                 rm -f "${localMergedTmp}"
-                echoContent red " ---> sing-box 订阅 ${remoteUrl}:${email} 合并失败，已保留原配置"
+                echoContent red " ---> sing-box 订阅 ${remoteUrl} (${serverAlias}) 合并失败，已保留原配置"
             fi
         else
-            echoContent red " ---> 通用订阅 ${remoteUrl}:${email} 不存在"
+            echoContent red " ---> sing-box 订阅 ${remoteUrl} (${serverAlias}) 不存在或格式错误"
         fi
         rm -f "${singBoxRemoteFile}"
 
@@ -16135,7 +16226,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr16        快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr17        快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
