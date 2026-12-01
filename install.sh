@@ -9489,6 +9489,8 @@ EOF
                 ensureXrayBaseRoutingRules "${configPath}09_routing.json" || return 1
             fi
             if [[ -n "${singBoxConfigPath}" ]]; then
+                removeSingBoxConfig "00_0_warp_IPv4_global_route"
+                removeSingBoxConfig "00_0_warp_IPv6_global_route"
                 addSingBoxOutbound IPv6_out
                 cat <<EOF >"${singBoxConfigPath}00_0_ipv6_global_route.json"
 {
@@ -10734,6 +10736,7 @@ EOF
                     otherType="IPv4"
                     wgResolveStrategy="ipv6_only"
                 fi
+                removeSingBoxConfig "00_0_ipv6_global_route"
                 removeSingBoxConfig "00_0_warp_${otherType}_global_route"
                 addSingBoxWireGuardEndpoints "${type}"
                 addSingBoxOutbound "01_direct_outbound"
@@ -15058,7 +15061,7 @@ updateRemoteSubscribe() {
                             fi
                             vJson=$(echo "${vPayload}" | base64 -d 2>/dev/null || true)
                             if [[ -n "${vJson}" ]] && vNewJson=$(echo "${vJson}" | jq -c --arg pfx "[${serverAlias}] " '.ps = ($pfx + (.ps // "vmess"))' 2>/dev/null); then
-                                uriLine="vmess://$(printf '%s' "${vNewJson}" | base64 -w 0)"
+                                uriLine="vmess://$(printf '%s' "${vNewJson}" | base64 | tr -d '\n')"
                             fi
                         elif [[ "${uriLine}" == *"#"* ]]; then
                             local uriBase="${uriLine%#*}" uriFrag="${uriLine##*#}"
