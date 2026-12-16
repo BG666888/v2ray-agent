@@ -15004,8 +15004,8 @@ rules:
   # 5. 全球海外加速域名
   - RULE-SET,GlobalDomain,默认代理
 
-  # 6. 大陆 IP 段与 GEOIP 兜底直连（no-resolve 防止未知海外域名触发本地 DNS 解析导致泄露）
-  - RULE-SET,ChinaIP,直连,no-resolve
+  # 6. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，使未被规则集收录的国内小网站也能按国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  - RULE-SET,ChinaIP,直连
   - GEOIP,CN,直连,no-resolve
 
   # 7. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
