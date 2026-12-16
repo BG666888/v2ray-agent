@@ -14877,18 +14877,18 @@ ${proxiesBlock}
 proxy-groups:
   - name: 默认代理
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Proxy.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Proxy.svg
     proxies:
       - 手动切换
 ${proxyNamesList}
   - name: 手动切换
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Static.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Static.svg
     proxies:
 ${proxyNamesList}
   - name: YouTube
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/YouTube.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/YouTube.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14896,7 +14896,7 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: Google
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Google.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Google.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14904,7 +14904,7 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: TikTok
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/TikTok.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/TikTok.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14912,13 +14912,13 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: AdBlock
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/AdBlock.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/AdBlock.svg
     proxies:
       - REJECT
       - DIRECT
   - name: 直连
     type: select
-    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/China.svg
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/China.svg
     proxies:
       - DIRECT
       - 默认代理
