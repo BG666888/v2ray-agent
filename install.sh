@@ -3523,6 +3523,9 @@ command="/etc/v2ray-agent/xray/xray"
 command_args="run -confdir /etc/v2ray-agent/xray/conf"
 command_background=true
 pidfile="/var/run/xray.pid"
+start_pre() {
+    test ! -f /etc/v2ray-agent/xray/.routing-pending/publishing
+}
 EOF
     fi
 
@@ -3590,6 +3593,7 @@ Documentation=https://github.com/xtls
 After=network.target nss-lookup.target
 [Service]
 User=root
+ExecStartPre=/bin/sh -c 'test ! -f /etc/v2ray-agent/xray/.routing-pending/publishing'
 ExecStart=${execStart}
 Restart=on-failure
 RestartPreventExitStatus=23
@@ -4955,7 +4959,7 @@ EOF
 
 # 添加Xray-core 出站
 addXrayOutbound() {
-    local tag=$1
+    local tag=$1 dir=${2:-/etc/v2ray-agent/xray/conf}
     local domainStrategy=
 
     if echo "${tag}" | grep -q "IPv4"; then
@@ -4964,8 +4968,8 @@ addXrayOutbound() {
         domainStrategy="ForceIPv6"
     fi
 
-    if [[ -n "${domainStrategy}" ]]; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+    if [[ -n "${domainStrategy}" && "${tag}" != wireguard_out_* ]]; then
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
     "outbounds":[
         {
@@ -4981,7 +4985,7 @@ EOF
     fi
     # direct
     if echo "${tag}" | grep -q "direct"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
     "outbounds":[
         {
@@ -4997,7 +5001,7 @@ EOF
     fi
     # blackhole
     if echo "${tag}" | grep -q "blackhole"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
     "outbounds":[
         {
@@ -5010,7 +5014,7 @@ EOF
     fi
     # socks5 outbound
     if echo "${tag}" | grep -q "socks5"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
   "outbounds": [
     {
@@ -5036,7 +5040,7 @@ EOF
 EOF
     fi
     if echo "${tag}" | grep -q "wireguard_out_IPv4"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
   "outbounds": [
     {
@@ -5068,7 +5072,7 @@ EOF
 EOF
     fi
     if echo "${tag}" | grep -q "wireguard_out_IPv6"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
   "outbounds": [
     {
@@ -5100,7 +5104,7 @@ EOF
 EOF
     fi
     if echo "${tag}" | grep -q "vmess-out"; then
-        cat <<EOF >"/etc/v2ray-agent/xray/conf/${tag}.json"
+        cat <<EOF >"${dir}/${tag}.json" || return 1
 {
   "outbounds": [
     {
@@ -5542,7 +5546,7 @@ EOF
 EOF
     fi
 
-    addXrayOutbound "z_direct_outbound"
+    [[ -f "${configPath}z_direct_outbound.json" ]] || addXrayOutbound "z_direct_outbound"
     # dns
     if [[ ! -f "/etc/v2ray-agent/xray/conf/11_dns.json" ]]; then
         cat <<EOF >/etc/v2ray-agent/xray/conf/11_dns.json
@@ -5556,25 +5560,6 @@ EOF
 EOF
     fi
     # routing
-    if [[ ! -f "/etc/v2ray-agent/xray/conf/09_routing.json" ]]; then
-        cat <<EOF >/etc/v2ray-agent/xray/conf/09_routing.json
-{
-  "routing": {
-    "rules": [
-      {
-        "type": "field",
-        "domain": [
-          "domain:gstatic.com",
-          "domain:googleapis.com",
-	  "domain:googleapis.cn"
-        ],
-        "outboundTag": "z_direct_outbound"
-      }
-    ]
-  }
-}
-EOF
-    fi
     # VLESS_TCP_TLS_Vision
     # 回落nginx
     local fallbacksList='{"dest":31300,"xver":1},{"alpn":"h2","dest":31302,"xver":1}'
@@ -5952,17 +5937,40 @@ EOF
         rm /etc/v2ray-agent/xray/conf/08_VLESS_vision_gRPC_inbounds.json >/dev/null 2>&1
     fi
     installSniffing
-    if [[ -z "$3" ]]; then
+    addXrayOutbound blackhole_out || return 1
+    if [[ -z "${3:-}" ]]; then
         local _keepOut
         for _keepOut in IPv4_out IPv6_out socks5_outbound wireguard_out_IPv6 wireguard_out_IPv4 wireguard_out_IPv4_route wireguard_out_IPv6_route wireguard_outbound; do
-            if ! grep -q "\"outboundTag\": *\"${_keepOut}\"" /etc/v2ray-agent/xray/conf/09_routing.json /etc/v2ray-agent/xray/conf/zz_socks5_routes.json 2>/dev/null; then
-                removeXrayOutbound "${_keepOut}"
-            fi
+            removeXrayOutbound "${_keepOut}"
         done
-        addXrayOutbound z_direct_outbound
-        addXrayOutbound blackhole_out
+        addXrayOutbound z_direct_outbound || return 1
+        xrayRoutingApply reset false || return 1
+    else
+        if [[ ! -f "${configPath}09_routing.json" ]]; then
+            initXrayRoutingRules "${configPath}09_routing.json" || return 1
+        fi
+        xrayRoutingApply keep false || return 1
     fi
-    ensureXrayBaseRoutingRules /etc/v2ray-agent/xray/conf/09_routing.json || return 1
+}
+
+initXrayRoutingRules() {
+    cat >"$1" <<'EOF'
+{
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "domain:gstatic.com",
+          "domain:googleapis.com",
+	  "domain:googleapis.cn"
+        ],
+        "outboundTag": "z_direct_outbound"
+      }
+    ]
+  }
+}
+EOF
 }
 
 # 初始化TCP Brutal
@@ -9692,7 +9700,7 @@ blacklist() {
         return 0
     elif [[ "${blacklistStatus}" == "1" ]]; then
         if [[ -f "${configPath}09_routing.json" ]]; then
-            jq -r -c '.routing.rules[]|select (.outboundTag=="blackhole_out")|.domain' "${configPath}09_routing.json" | jq -r
+            jq -r -c '.routing.rules[] | select(.outboundTag=="blackhole_out" and ((.ruleTag // "") | startswith("agent_guard_") | not) and (((.inboundTag // []) | any(test("^dokodemo-in"))) | not)) | .domain // empty' "${configPath}09_routing.json" | jq -r
         else
             echoContent yellow " ---> 暂无黑名单规则"
         fi
@@ -10059,7 +10067,7 @@ EOF
     fi
     local routingRule=
     if [[ "${writeMode}" != "overwrite" ]]; then
-        routingRule=$(jq -r ".routing.rules[]|select(.outboundTag==\"${tag}\" and (.protocol == null) and (.inboundTag == null) and (.ip == null) and (.network == null))" ${configPath}09_routing.json)
+        routingRule=$(jq -r ".routing.rules[]|select(.outboundTag==\"${tag}\" and (.protocol == null) and (.inboundTag == null) and (.ip == null) and (.network == null) and ((.ruleTag // \"\" | startswith(\"agent_\")) | not))" ${configPath}09_routing.json)
     fi
 
     if [[ -z "${routingRule}" ]]; then
@@ -10233,7 +10241,7 @@ unInstallRouting() {
         if [[ -n "${protocol}" ]]; then
             jqUpdateJsonFile "${configPath}09_routing.json" --arg type "${type}" --arg tag "${tag}" --arg proto "${protocol}" 'del(.routing.rules[] | select(.[$type] == $tag and (.protocol | index($proto))))' || return 1
         else
-            jqUpdateJsonFile "${configPath}09_routing.json" --arg type "${type}" --arg tag "${tag}" 'del(.routing.rules[] | select(.[$type] == $tag and (.protocol == null) and (((.inboundTag // []) | any(test("^dokodemo-in"))) | not)))' || return 1
+            jqUpdateJsonFile "${configPath}09_routing.json" --arg type "${type}" --arg tag "${tag}" 'del(.routing.rules[] | select(.[$type] == $tag and (.protocol == null) and ((.ruleTag // "" | startswith("agent_")) | not) and (((.inboundTag // []) | any(test("^dokodemo-in"))) | not)))' || return 1
         fi
     fi
 }
@@ -10243,7 +10251,7 @@ unInstallSniffing() {
     local inbound
     while IFS= read -r -d '' inbound; do
         if grep -q "destOverride" "${inbound}"; then
-            jqUpdateJsonFile "${inbound}" 'del(.inbounds[0].sniffing)' || return 1
+            jqUpdateJsonFile "${inbound}" '.inbounds |= map(if .tag=="dokodemo-in-VLESSReality" then . else del(.sniffing) end)' || return 1
         fi
     done < <(find "${configPath}" -name "*inbounds.json*" -print0)
 }
@@ -11467,6 +11475,328 @@ socks5InboundRoutingMenu() {
 
 }
 
+# Xray routing sources are compiled once; inbound fragments never own routing.
+xrayRoutingPaths() {
+    xrRoot="${socks5OutboundRoot:-/etc/v2ray-agent}/xray"
+    xrBin="$xrRoot/xray"
+}
+
+xrayRoutingInitPolicy() {
+    local policy=$1
+    [[ -f "$policy" ]] || printf '%s\n' \
+        '{"version":1,"mode":"rules","global_outbound_tag":null,"rule_default_outbound_tag":"z_direct_outbound"}' >"$policy"
+}
+
+xrayRoutingError() {
+    socks5OutboundText "统一路由未应用：$1" "Unified routing was not applied: $1" >&2
+    return 1
+}
+
+# Operates on a disposable directory only. policy and managed are outside confdir.
+xrayRoutingCompile() (
+    local dir=$1 policy=$2 managed=$3 file tag guard='[]' names
+    xrayRoutingPaths
+    local scratch
+    scratch=$(mktemp -d "${dir%/*}/.routing-build.XXXXXX") || return 1
+    trap 'rm -rf "$scratch"' EXIT
+    for file in "$dir/"*.json; do
+        [[ -f "$file" ]] || continue
+        jq -e 'type=="object"' "$file" >/dev/null || return 1
+        case "${file##*/}" in
+        09_routing.json | zz_socks5_routes.json) ;;
+        *)
+            jq -e '.routing==null' "$file" >/dev/null || { xrayRoutingError "$file: custom routing conflict"; return 1; }
+            ;;
+        esac
+    done
+    jq -e '(keys|sort)==["global_outbound_tag","mode","rule_default_outbound_tag","version"] and
+      .version==1 and (.mode|IN("rules","global")) and
+      (.rule_default_outbound_tag|type=="string" and length>0) and
+      (if .mode=="global" then (.global_outbound_tag|type=="string" and length>0) else .global_outbound_tag==null end)' \
+        "$policy" >/dev/null || { xrayRoutingError 'invalid routing-policy.json'; return 1; }
+    for file in "$dir/07_VLESS_vision_reality_inbounds.json" "$dir/14_VLESS_XHTTP_TLS_inbounds.json"; do
+        [[ -f "$file" ]] || continue
+        if [[ "${file##*/}" == 07* ]]; then tag=dokodemo-in-VLESSReality; else tag=dokodemo-in-VLESSXHTTPTLS; fi
+        jq -e --arg tag "$tag" '
+          [.inbounds[]|select(.tag==$tag)] as $ins |
+          ($ins|length)==1 and $ins[0].protocol=="dokodemo-door" and
+          $ins[0].settings.address=="127.0.0.1" and $ins[0].settings.network=="tcp" and
+          ($ins[0].settings.port as $port | any(.inbounds[];
+            .listen=="127.0.0.1" and .port==$port and .protocol=="vless"))' "$file" >/dev/null || {
+            xrayRoutingError "$file: invalid local forwarding target"; return 1
+        }
+        if [[ "$tag" == dokodemo-in-VLESSReality ]]; then
+            names=$(jq -ce '[.inbounds[]|select(.streamSettings.security=="reality")|
+              .streamSettings.realitySettings.serverNames[]] |
+              if length>0 and all(.[];type=="string" and test("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"))
+              then map("full:"+ascii_downcase)|unique else error("invalid REALITY serverNames") end' "$file") || return 1
+            guard=$(jq -c --argjson names "$names" '.+[
+              {ruleTag:"agent_guard_reality_sni_allow",type:"field",inboundTag:["dokodemo-in-VLESSReality"],domain:$names,outboundTag:"z_direct_outbound"},
+              {ruleTag:"agent_guard_reality_sni_deny",type:"field",inboundTag:["dokodemo-in-VLESSReality"],outboundTag:"blackhole_out"}]' <<<"$guard") || return 1
+            jq -e '.inbounds[] | select(.tag=="dokodemo-in-VLESSReality") |
+              .sniffing.enabled==true and .sniffing.routeOnly==true and
+              (.sniffing.destOverride|index("tls"))!=null' "$file" >/dev/null || {
+                xrayRoutingError "$file: TLS sniffing is required for the REALITY entrance"; return 1
+            }
+        else
+            guard=$(jq -c '.+[{ruleTag:"agent_guard_xhttp_tls_loopback",type:"field",inboundTag:["dokodemo-in-VLESSXHTTPTLS"],outboundTag:"z_direct_outbound"}]' <<<"$guard") || return 1
+        fi
+    done
+    for tag in $(jq -r 'map(.outboundTag)|unique[]' <<<"$guard"); do
+        jq -s --arg tag "$tag" '[.[]|.outbounds[]?|select(.tag==$tag)]' "$dir/"*.json >"$scratch/outbound.json" || return 1
+        if jq -e 'length==0' "$scratch/outbound.json" >/dev/null; then
+            jq -n --arg tag "$tag" '{outbounds:[{tag:$tag,protocol:(if $tag=="blackhole_out" then "blackhole" else "freedom" end)}]}' \
+                >"$dir/${tag}.json" || return 1
+        else
+            jq -e --arg tag "$tag" 'length==1 and
+              (if $tag=="blackhole_out" then .[0].protocol=="blackhole" else
+                .[0].protocol=="freedom" and (.[0].proxySettings==null) and
+                (.[0].streamSettings.sockopt.dialerProxy==null) and
+                ((.[0].settings.domainStrategy // "AsIs")|IN("AsIs","UseIP")) end)' \
+                "$scratch/outbound.json" >/dev/null || { xrayRoutingError "$tag: conflicting outbound"; return 1; }
+        fi
+    done
+    [[ -f "$dir/09_routing.json" ]] || initXrayRoutingRules "$dir/09_routing.json" || return 1
+    jq -e '.routing|type=="object" and (.rules|type=="array")' "$dir/09_routing.json" >/dev/null || return 1
+    # Reserved names are accepted only with the exact managed match/target shape.
+    jq -e '
+      all(.routing.rules[]?; if (.ruleTag // ""|startswith("agent_guard_")) then
+        ((keys-["ruleTag","type","inboundTag","outboundTag","domain"])|length)==0 and
+        .type=="field" and
+        (if .ruleTag=="agent_guard_xhttp_tls_loopback" then
+           .inboundTag==["dokodemo-in-VLESSXHTTPTLS"] and .outboundTag=="z_direct_outbound" and .domain==null
+         elif .ruleTag=="agent_guard_reality_sni_allow" then
+           .inboundTag==["dokodemo-in-VLESSReality"] and .outboundTag=="z_direct_outbound" and
+           (.domain|type=="array" and length>0 and all(.[];startswith("full:")))
+         elif .ruleTag=="agent_guard_reality_sni_deny" then
+           .inboundTag==["dokodemo-in-VLESSReality"] and .outboundTag=="blackhole_out" and .domain==null
+         else false end)
+      else true end)' "$dir/09_routing.json" >/dev/null || {
+        xrayRoutingError 'reserved entrance rule name conflicts with a custom rule'; return 1;
+    }
+    # Reserve only our named rules (and upgrade any legacy dokodemo-in guards); do not classify arbitrary blackholes as entrance guards.
+    jq --argjson guard "$guard" '
+      .routing.type=(.routing.type // "field") |
+      .routing.rules=($guard+[(.routing.rules // [])[]|
+        select(((.ruleTag // ""|startswith("agent_guard_"))|not) and
+               (((.inboundTag // [])|any(test("^dokodemo-in-VLESS(Reality|XHTTPTLS)$")))|not))])' \
+        "$dir/09_routing.json" >"$scratch/source.json" || return 1
+    jq -cS . "$scratch/source.json" >"$scratch/new-canonical" || return 1
+    jq -cS . "$dir/09_routing.json" >"$scratch/old-canonical" || return 1
+    if ! cmp -s "$scratch/new-canonical" "$scratch/old-canonical"; then
+        mv "$scratch/source.json" "$dir/09_routing.json" || return 1
+    fi
+    # Extract fork lossless global catchall if present, and strip bare catchall rules before ordering.
+    jq 'first(.routing.rules[] | select(
+          (.outboundTag // "" | test("^(IPv6_out|wireguard_out_IPv[46])$")) and
+          (.domain == null) and (.ip == null) and (.inboundTag == null) and
+          (.protocol == null) and (.port == null) and (.source == null) and
+          (.user == null) and (.attrs == null))) // null' "$dir/09_routing.json" >"$scratch/lossless-global.json" || return 1
+    jq '[.routing.rules[]|select(
+          ((.ruleTag // ""|startswith("agent_guard_"))|not) and
+          (((.domain == null) and (.ip == null) and (.inboundTag == null) and
+            (.protocol == null) and (.port == null) and (.source == null) and
+            (.user == null) and (.attrs == null))|not))]' \
+        "$dir/09_routing.json" >"$scratch/rules.json" || return 1
+    # Retain existing rule-mode ordering, including explicit denials before SOCKS5 all-routes.
+    if jq -e '(.rules|length)==0' "$managed" >/dev/null; then
+        cp "$scratch/rules.json" "$scratch/ordered.json" || return 1
+    else
+        socks5OutboundOrder xray "$scratch/rules.json" "$managed" >"$scratch/ordered.json" || return 1
+    fi
+    jq --slurpfile policy "$policy" --slurpfile m "$managed" --slurpfile rules "$scratch/ordered.json" --slurpfile global "$scratch/lossless-global.json" --argjson guards "$guard" '
+      $policy[0] as $p |
+      .routing.rules=($guards +
+        if $p.mode=="global" then
+          [{ruleTag:"agent_global",type:"field",network:"tcp,udp",outboundTag:$p.global_outbound_tag}]
+        else
+          (if $global[0] != null then [$global[0]] else [] end) +
+          $rules[0] +
+          [{ruleTag:"agent_default",type:"field",network:"tcp,udp",
+            outboundTag:($m[0].default_tag // $p.rule_default_outbound_tag)}]
+        end) |
+      {routing:.routing}' "$dir/09_routing.json" >"$dir/zz_socks5_routes.json" || return 1
+    # A missing/removed target must never fall back silently to direct.
+    jq -es --slurpfile p "$policy" --slurpfile r "$dir/zz_socks5_routes.json" '
+      [.[]|.outbounds[]?.tag] as $tags |
+      (($tags|length)==($tags|unique|length)) and
+      all(($r[0].routing.rules[]?.outboundTag, $p[0].rule_default_outbound_tag);
+        . as $tag | ($tags|index($tag))!=null)' "$dir/"*.json >/dev/null || {
+        xrayRoutingError 'missing or duplicate outbound tag'; return 1;
+    }
+    "$xrBin" run -test -confdir "$dir" >"$scratch/check.log" 2>&1 || { cat "$scratch/check.log" >&2; return 1; }
+    "$xrBin" run -dump -confdir "$dir" >"$scratch/merged.json" 2>/dev/null || return 1
+    jq -e --slurpfile expected "$dir/zz_socks5_routes.json" '.routing==$expected[0].routing' \
+        "$scratch/merged.json" >/dev/null || { xrayRoutingError 'final routing was overridden'; return 1; }
+)
+
+xrayRoutingLock() {
+    local owner
+    if ! mkdir "$xrRoot/.routing-lock" 2>/dev/null; then
+        owner=$(cat "$xrRoot/.routing-lock/pid" 2>/dev/null) || return 1
+        [[ "$owner" =~ ^[0-9]+$ ]] || return 1
+        kill -0 "$owner" 2>/dev/null && return 1
+        rm -f "$xrRoot/.routing-lock/pid" && rmdir "$xrRoot/.routing-lock" &&
+            mkdir "$xrRoot/.routing-lock" || return 1
+    fi
+    # BASHPID is not available on all supported Bash versions. A child prints its parent's PID.
+    sh -c 'echo "$PPID"' >"$xrRoot/.routing-lock/pid"
+}
+
+xrayRoutingUnlock() {
+    rm -f "$xrRoot/.routing-lock/pid"
+    rmdir "$xrRoot/.routing-lock"
+}
+
+xrayRoutingRunning() {
+    pgrep -f "^${xrBin} run" >/dev/null 2>&1
+}
+
+clearSocks5Routing() {
+    local state=$1 core=$2
+    socks5OutboundJsonWrite "$state/routes.json" --arg core "$core" \
+        '.routes |= map(select(.core!=$core)) | .defaults[$core]=null'
+}
+
+# Publish a verified candidate with a persistent rollback journal outside confdir.
+# Traps restore ordinary failures/signals; a later script invocation recovers an interrupted journal.
+xrayRoutingApply() (
+    umask 077
+    xrayRoutingPaths
+    socks5OutboundPaths
+    local mode=${1:-keep} restart=${2:-false} file name work success=false published=false running=false
+    [[ -d "$xrRoot/conf" && -x "$xrBin" ]] || return 0
+    xrayRoutingLock || { xrayRoutingError 'routing is busy'; return 1; }
+    work="$xrRoot/.routing-pending"
+    xrayRoutingRestore() {
+        local file
+        [[ -f "$work/publishing" || -f "$work/published" ]] || return 0
+        for file in "$xrRoot/conf/"*.json; do [[ ! -f "$file" ]] || rm -f "$file" || return 1; done
+        cp -p "$work/original/"*.json "$xrRoot/conf/" || return 1
+        if [[ -f "$work/original-policy.json" ]]; then
+            cp -p "$work/original-policy.json" "$xrRoot/routing-policy.json" || return 1
+        else rm -f "$xrRoot/routing-policy.json" || return 1; fi
+        if [[ -f "$work/routes-to-publish.json" ]]; then
+            cp -p "$work/live-state/routes.json" "$s5State/routes.json" || return 1
+        fi
+        rm -f "$work/publishing" "$work/published"
+    }
+    xrayRoutingFinish() {
+        local failed=false
+        trap - EXIT HUP INT TERM
+        if [[ "$success" != true && "$published" == true ]]; then
+            xrayRoutingRestore || failed=true
+            if [[ "$running" == true ]]; then
+                handleXray stop transaction staged
+                handleXray start transaction staged || failed=true
+            fi
+        fi
+        if [[ "$failed" == true ]]; then xrayRoutingError "rollback failed; backup: $work"
+        else rm -rf "$work"; fi
+        xrayRoutingUnlock
+    }
+    trap xrayRoutingFinish EXIT
+    trap 'exit 1' HUP INT TERM
+    # Recover a journal from an interrupted previous publish before reading its sources.
+    if [[ -d "$work" ]]; then
+        if ! xrayRoutingRestore; then
+            trap - EXIT HUP INT TERM
+            xrayRoutingUnlock
+            xrayRoutingError "recovery failed; backup: $work"
+            return 1
+        fi
+        if [[ -f "$work/was-running" ]] && ! xrayRoutingRunning; then
+            if ! handleXray start transaction staged; then
+                trap - EXIT HUP INT TERM
+                xrayRoutingUnlock
+                xrayRoutingError "service recovery failed; backup: $work"
+                return 1
+            fi
+        fi
+        rm -rf "$work" || return 1
+    fi
+    mkdir -p "$work/original" "$work/xr" "$work/state" || return 1
+    cp -p "$xrRoot/conf/"*.json "$work/original/" || return 1
+    cp -p "$work/original/"*.json "$work/xr/" || return 1
+    if [[ -f "$xrRoot/routing-policy.json" ]]; then
+        cp -p "$xrRoot/routing-policy.json" "$work/original-policy.json" || return 1
+        cp -p "$xrRoot/routing-policy.json" "$work/xray-policy.json" || return 1
+    fi
+    xrayRoutingInitPolicy "$work/xray-policy.json" || return 1
+    printf '%s\n' '{"rules":[],"default_tag":null,"guard_tags":[]}' >"$work/empty.json"
+    case "$mode" in
+    keep) ;;
+    reset)
+        rm -f "$work/xray-policy.json" "$work/xr/"{IPv4_out,IPv6_out,wireguard_out_IPv4,wireguard_out_IPv6}.json || return 1
+        xrayRoutingInitPolicy "$work/xray-policy.json" || return 1
+        initXrayRoutingRules "$work/xr/09_routing.json" || return 1
+        ;;
+    rules)
+        socks5OutboundJsonWrite "$work/xray-policy.json" '.mode="rules" | .global_outbound_tag=null' || return 1
+        ;;
+    *) return 1 ;;
+    esac
+    if [[ -f "$s5State/outbounds.json" && -f "$s5State/routes.json" ]]; then
+        mkdir "$work/live-state" || return 1
+        cp -p "$s5State/"*.json "$work/live-state/" || return 1
+        socks5OutboundLoad "$work/state" || return 1
+        if [[ "$mode" == reset ]]; then
+            clearSocks5Routing "$work/state" xray || return 1
+        fi
+        socks5OutboundValidate "$work/state" || return 1
+        socks5OutboundStage "$work" || return 1
+        if [[ "$mode" == reset ]]; then
+            if jq -e '.version==2' "$work/state/routes.json" >/dev/null; then
+                socks5OutboundJsonWrite "$work/state/routes.json" '.rules=.routes | del(.routes)' || return 1
+            fi
+            cp -p "$work/state/routes.json" "$work/routes-to-publish.json" || return 1
+        fi
+    else
+        if [[ -e "$s5State/outbounds.json" || -e "$s5State/routes.json" ]]; then
+            xrayRoutingError 'incomplete SOCKS5 source state'; return 1
+        fi
+        # Refuse to discard generated SOCKS5 routes if their source state has gone missing.
+        if [[ -f "$work/original/zz_socks5_routes.json" ]] && jq -e '
+          any(.routing.rules[]?; (.outboundTag // ""|startswith("socks5_")) and
+            ((.ruleTag // ""|IN("agent_default","agent_global"))|not))' \
+            "$work/original/zz_socks5_routes.json" >/dev/null; then
+            xrayRoutingError 'missing SOCKS5 source state'; return 1
+        fi
+        xrayRoutingCompile "$work/xr" "$work/xray-policy.json" "$work/empty.json" || return 1
+    fi
+    socks5OutboundSourcesEqual "$xrRoot/conf" "$work/original" || return 1
+    [[ ! -d "$work/live-state" ]] || socks5OutboundSourcesEqual "$s5State" "$work/live-state" || return 1
+    if [[ -f "$work/original-policy.json" ]]; then
+        cmp -s "$work/original-policy.json" "$xrRoot/routing-policy.json" || return 1
+    else [[ ! -e "$xrRoot/routing-policy.json" ]] || return 1; fi
+    chmod 600 "$work/xray-policy.json" || return 1
+    find "$work/xr" -type f -name '*.json' -exec chmod 600 {} + || return 1
+    xrayRoutingRunning && running=true
+    [[ "$running" != true ]] || touch "$work/was-running" || return 1
+    touch "$work/publishing" || return 1
+    published=true
+    for file in "$xrRoot/conf/"*.json; do
+        [[ ! -f "$file" || -f "$work/xr/${file##*/}" ]] || rm -f "$file" || return 1
+    done
+    for file in "$work/xr/"*.json; do
+        name=${file##*/}
+        cp -p "$file" "$xrRoot/conf/$name.routing-tmp" && mv -f "$xrRoot/conf/$name.routing-tmp" "$xrRoot/conf/$name" || return 1
+    done
+    if [[ -f "$work/routes-to-publish.json" ]]; then
+        cp -p "$work/routes-to-publish.json" "$s5State/routes.json.routing-tmp" &&
+            mv -f "$s5State/routes.json.routing-tmp" "$s5State/routes.json" || return 1
+    fi
+    cp -p "$work/xray-policy.json" "$xrRoot/routing-policy.json.tmp" &&
+        mv -f "$xrRoot/routing-policy.json.tmp" "$xrRoot/routing-policy.json" || return 1
+    # Complete configurations may be started; only an incomplete publish is blocked at service startup.
+    mv "$work/publishing" "$work/published" || return 1
+    if [[ "$restart" == true ]]; then
+        if [[ "$running" == true ]]; then handleXray stop transaction staged || return 1; fi
+        handleXray start transaction staged || return 1
+    fi
+    success=true
+)
+
 # SOCKS5 outbound state, compiler and transaction. Keep this block in both scripts.
 socks5OutboundLanguage() { printf '%s' cn; }
 
@@ -12069,23 +12399,11 @@ socks5OutboundStage() {
             socks5OutboundNormalizeSingBox "$work/sing-box.json" "$compiled" "$work" "$dir/00_socks5_guard.json" || return 1
             "$s5SBin" check -c "$work/sing-box.json" -D "$s5Root/sing-box/conf" >"$work/check.log" 2>&1 || return 1
         else
-            rm -f "$dir/zz_socks5_routes.json"
-            # Xray replaces routing sections across config files; combine all source rules explicitly.
-            jq -s '
-              {routing: (reduce .[] as $c ({}; . * ($c.routing // {}) | del(.rules))),
-               rules:[.[]|.routing.rules[]?]}' "$dir"/*.json >"$work/xray-original.json" || return 1
-            jq '.rules' "$work/xray-original.json" >"$work/xr-original-rules.json" || return 1
-            socks5OutboundOrder xray "$work/xr-original-rules.json" "$compiled" >"$work/xr-ordered.json" || return 1
-            jq --slurpfile rules "$work/xr-ordered.json" --slurpfile m "$compiled" '
-              {routing:(.routing+{rules:($rules[0]+
-                (if $m[0].default_tag!=null then [{type:"field",network:"tcp,udp",outboundTag:$m[0].default_tag}] else [] end))})}' \
-                "$work/xray-original.json" >"$dir/zz_socks5_routes.json" || return 1
-            # A later routing section would replace the generated section. Refuse ambiguous custom layouts.
-            for file in "$dir"/*.json; do
-                [[ "$file" > "$dir/zz_socks5_routes.json" ]] || continue
-                jq -e '.routing!=null' "$file" >/dev/null && return 1
-            done
-            "$s5XBin" run -test -confdir "$dir" >"$work/check.log" 2>&1 || return 1
+            if [[ ! -f "$work/xray-policy.json" && -f "$s5Root/xray/routing-policy.json" ]]; then
+                cp -p "$s5Root/xray/routing-policy.json" "$work/xray-policy.json" || return 1
+            fi
+            xrayRoutingInitPolicy "$work/xray-policy.json" || return 1
+            xrayRoutingCompile "$dir" "$work/xray-policy.json" "$compiled" || return 1
         fi
     done
 }
@@ -12103,7 +12421,8 @@ socks5OutboundSourcesEqual() {
 socks5OutboundTransaction() (
     umask 077
     socks5OutboundPaths
-    local callback=$1 uninstall=false
+    xrayRoutingPaths
+    local callback=$1 xrLocked=false uninstall=false
     shift
     [[ "$callback" != socks5OutboundEmpty ]] || uninstall=true
     mkdir -p "$s5Root" || return 1
@@ -12112,6 +12431,18 @@ socks5OutboundTransaction() (
         exec 9<"$s5Root" && flock 9 || return 1
     fi
     rm -rf -- "$s5State/.lock" || return 1
+    local -a runningCores=()
+    if [[ -d "$xrRoot/conf" ]]; then
+        xrayRoutingLock || { xrayRoutingError 'routing is busy'; return 1; }
+        xrLocked=true
+        if [[ -d "$xrRoot/.routing-pending" ]]; then
+            xrayRoutingUnlock
+            xrayRoutingError 'interrupted routing publish: recover the pending transaction first'
+            return 1
+        fi
+    fi
+    # Cover failures before the transaction's full cleanup trap is installed.
+    trap '[[ "$xrLocked" != true ]] || xrayRoutingUnlock' EXIT
     mkdir -p "$s5State" || return 1
     local work purge= success=false published=false rollbackFailed=false path rel group src dst old core
     local -a changed=() cores=()
@@ -12121,6 +12452,7 @@ socks5OutboundTransaction() (
         trap - EXIT HUP INT TERM
         if [[ -n "$purge" && ( "$success" == true || -d "$purge/state" ) ]]; then
             rm -rf "$purge"
+            [[ "$xrLocked" != true ]] || xrayRoutingUnlock
             return
         fi
         if [[ "$success" != true && "$published" == true ]]; then
@@ -12129,8 +12461,8 @@ socks5OutboundTransaction() (
                     cp -p "$work/backup/$i" "${changed[i]}" || rollbackFailed=true
                 else rm -f "${changed[i]}" || rollbackFailed=true; fi
             done
-            if [[ ${#cores[@]} -gt 0 ]]; then
-                reloadCore transaction "${cores[@]}" 9<&- || rollbackFailed=true
+            if [[ ${#runningCores[@]} -gt 0 ]]; then
+                reloadCore transaction "${runningCores[@]}" 9<&- || rollbackFailed=true
             fi
             socks5OutboundText '操作失败，已恢复修改前配置' 'Operation failed; previous configuration restored' >&2
         fi
@@ -12138,6 +12470,7 @@ socks5OutboundTransaction() (
             socks5OutboundText "自动恢复失败，备份保留于 $work" "Rollback failed; backup retained at $work" >&2
         else rm -rf "$work"; fi
         [[ -z "$purge" ]] || rmdir "$purge"
+        [[ "$xrLocked" != true ]] || xrayRoutingUnlock
     }
     trap socks5OutboundFinish EXIT
     trap 'exit 1' HUP INT TERM
@@ -12155,13 +12488,26 @@ socks5OutboundTransaction() (
         cp -p "$s5SB/"*.json "$work/sb-before/" || return 1
         cores+=(sing-box)
     fi
-    if [[ -x "$s5XBin" && -d "$s5XR" ]]; then
+    if [[ -x "$s5XBin" && -d "$s5XR" && "$xrLocked" == true ]]; then
         mkdir "$work/xr" "$work/xr-before" || return 1
         cp -p "$s5XR/"*.json "$work/xr/" || return 1
         cp -p "$s5XR/"*.json "$work/xr-before/" || return 1
         cores+=(xray)
     fi
+    if [[ -f "$s5Root/xray/routing-policy.json" ]]; then
+        cp -p "$s5Root/xray/routing-policy.json" "$work/policy-before.json" || return 1
+    fi
     [[ ${#cores[@]} -gt 0 || "$uninstall" == true ]] || return 1
+    for core in "${cores[@]}"; do
+        if [[ "$core" == xray ]]; then
+            xrayRoutingRunning && runningCores+=(xray)
+        elif pgrep -f "^${s5SBin} run" >/dev/null 2>&1; then runningCores+=(sing-box); fi
+    done
+    if [[ "$callback" == socks5OutboundSetDefault && -z "$2" ]] &&
+        jq -e --arg core "$1" '.defaults[$core]==null' "$work/state/routes.json" >/dev/null; then
+        echoContent yellow "$(socks5OutboundText '未设置 SOCKS5 默认出站' 'No SOCKS5 default outbound is set')"
+        return 0
+    fi
     "$callback" "$work/state" "$@" || return 1
     socks5OutboundValidate "$work/state" || return 1
     local route=null
@@ -12177,6 +12523,9 @@ socks5OutboundTransaction() (
     [[ ! -d "$work/sb-before" ]] || socks5OutboundSourcesEqual "$s5SB" "$work/sb-before" || return 1
     [[ ! -d "$work/xr-before" ]] || socks5OutboundSourcesEqual "$s5XR" "$work/xr-before" || return 1
     socks5OutboundSourcesEqual "$s5State" "$work/live-state" || return 1
+    if [[ -f "$work/policy-before.json" ]]; then
+        cmp -s "$work/policy-before.json" "$s5Root/xray/routing-policy.json" || return 1
+    else [[ ! -f "$s5Root/xray/routing-policy.json" ]] || return 1; fi
     if jq -e '.version==2' "$work/state/routes.json" >/dev/null; then
         socks5OutboundJsonWrite "$work/state/routes.json" '.rules=.routes | del(.routes)' || return 1
     fi
@@ -12201,15 +12550,24 @@ socks5OutboundTransaction() (
             else rm -f "$old" || return 1; fi
         done
     done
+    if [[ -f "$work/xray-policy.json" ]]; then
+        path="$s5Root/xray/routing-policy.json"
+        [[ ! -f "$path" ]] || cp -p "$path" "$work/backup/${#changed[@]}" || return 1
+        changed+=("$path")
+        cp -p "$work/xray-policy.json" "$path.tmp" && mv -f "$path.tmp" "$path" || return 1
+    fi
     # The sing-box merged file is also part of the rollback set.
     if [[ -f "$work/sing-box.json" ]]; then
         path="$s5Root/sing-box/conf/config.json"
         [[ ! -f "$path" ]] || cp -p "$path" "$work/backup/${#changed[@]}" || return 1
         changed+=("$path")
-        # The existing start handler merges live fragments into this file.
+        if [[ " ${runningCores[*]} " != *" sing-box "* ]]; then
+            cp "$work/sing-box.json" "$path.socks5-tmp" && chmod 600 "$path.socks5-tmp" &&
+                mv -f "$path.socks5-tmp" "$path" || return 1
+        fi
     fi
-    if [[ ${#cores[@]} -gt 0 ]]; then
-        reloadCore transaction "${cores[@]}" 9<&- || return 1
+    if [[ ${#runningCores[@]} -gt 0 ]]; then
+        reloadCore transaction "${runningCores[@]}" 9<&- || return 1
     fi
     if [[ "$uninstall" == true ]]; then
         rm -f "$s5SB/"*.socks5-tmp "$s5XR/"*.socks5-tmp "$s5Root/sing-box/conf/config.json.socks5-tmp" || return 1
@@ -13010,23 +13368,9 @@ socks5OutboundPrepareSingBoxMerged() (
     socks5OutboundNormalizeSingBox "$config" "$work/sing-box-compiled.json" "$work" "$candidate/00_socks5_guard.json"
 )
 
-socks5OutboundRefreshXray() (
-    umask 077
-    socks5OutboundPaths
-    [[ -f "$s5State/outbounds.json" && -f "$s5State/routes.json" ]] || return 0
-    local work
-    work=$(mktemp -d "$s5State/.refresh.XXXXXX") || return 1
-    trap 'rm -rf "$work"' EXIT
-    mkdir "$work/state" "$work/before" "$work/xr" || return 1
-    socks5OutboundLoad "$work/state" || return 1
-    socks5OutboundValidate "$work/state" || return 1
-    cp -p "$work/state/"*.json "$work/before/" || return 1
-    cp -p "$s5XR/"*.json "$work/xr/" || return 1
-    socks5OutboundStage "$work" || return 1
-    for file in zz_socks5_outbounds_tail.json zz_socks5_routes.json; do
-        cp "$work/xr/$file" "$s5XR/$file.tmp" && chmod 600 "$s5XR/$file.tmp" && mv -f "$s5XR/$file.tmp" "$s5XR/$file" || return 1
-    done
-)
+socks5OutboundRefreshXray() {
+    xrayRoutingApply keep false
+}
 # End SOCKS5 outbound implementation
 
 # socks5 分流规则
@@ -13270,8 +13614,9 @@ reloadCore() {
     readInstallType
 
     if [[ "${coreInstallType}" == "1" ]]; then
-        handleXray stop "${1:-}" || return 1
-        handleXray start "${1:-}" || return 1
+        local routingMode=keep
+        if [[ "${1:-}" == rules || "${1:-}" == xray-rules ]]; then routingMode=rules; fi
+        xrayRoutingApply "$routingMode" true || return 1
     fi
     if echo "${currentInstallProtocolType}" | grep -q ",20," || [[ "${coreInstallType}" == "2" || -n "${singBoxConfigPath}" ]]; then
         handleSingBox stop "${1:-}" || return 1
