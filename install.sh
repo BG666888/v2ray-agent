@@ -3133,7 +3133,7 @@ installCronUpdateGeo() {
 # 更新证书
 renewalTLS() {
     if [[ "${currentInstallProtocolType}" == ",20," ]]; then
-        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 Socks5 入站菜单管理配置"
+        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 SOCKS5 入站菜单管理配置"
         return 1
     fi
 
@@ -10627,7 +10627,7 @@ routingToolsMenu() {
     echoContent yellow "  1. WARP 分流 (第三方 IPv4 出站)"
     echoContent yellow "  2. WARP 分流 (第三方 IPv6 出站)"
     echoContent yellow "  3. IPv6 路由分流"
-    echoContent yellow "  4. Socks5 分流 (挂载落地机 / 独立入站)"
+    echoContent yellow "  4. SOCKS5 分流 (挂载落地机 / 独立入站)"
     echoContent yellow "  5. DNS 解锁分流"
     echoContent yellow "  6. SNI 反向代理分流"
     echoContent skyBlue "----------------------------------------------------------------"
@@ -11205,7 +11205,7 @@ socks5Routing() {
     1)
         if [[ -z "${coreInstallType}" ]]; then
             echoContent red " ---> 未安装任意协议，请使用 1.安装 或者 2.任意组合安装 进行安装后使用"
-            read -r -p "按回车键返回 Socks5 分流菜单..." _
+            read -r -p "按回车键返回 SOCKS5 分流菜单..." _
             socks5Routing
             return 0
         fi
@@ -11217,7 +11217,7 @@ socks5Routing() {
         ;;
     3)
         removeSocks5Routing
-        read -r -p "按回车键返回 Socks5 分流菜单..." _
+        read -r -p "按回车键返回 SOCKS5 分流菜单..." _
         socks5Routing
         ;;
     *)
@@ -11226,18 +11226,18 @@ socks5Routing() {
         ;;
     esac
 }
-# Socks5入站菜单
+# SOCKS5入站菜单
 socks5InboundRoutingMenu() {
     readInstallType
-    echoContent skyBlue "\n功能 1/1 : Socks5入站"
+    echoContent skyBlue "\n功能 1/1 : SOCKS5 入站"
     echoContent red "\n=============================================================="
 
-    echoContent yellow "1.安装Socks5入站"
+    echoContent yellow "1.安装 SOCKS5 入站"
     echoContent yellow "2.查看分流规则"
     echoContent yellow "3.添加分流规则"
     echoContent yellow "4.查看入站配置"
     echoContent skyBlue "--------------------------------------------------------------"
-    echoContent skyBlue "0.返回 Socks5 分流菜单"
+    echoContent skyBlue "0.返回 SOCKS5 分流菜单"
     echoContent red "=============================================================="
     read -r -p "请选择 [0-4]: " selectType
     case ${selectType} in
@@ -11246,7 +11246,7 @@ socks5InboundRoutingMenu() {
         ;;
     1)
         installSocks5InboundStandalone
-        read -r -p "按回车键返回 Socks5 入站菜单..." _
+        read -r -p "按回车键返回 SOCKS5 入站菜单..." _
         socks5InboundRoutingMenu
         ;;
     2)
@@ -11255,12 +11255,12 @@ socks5InboundRoutingMenu() {
         else
             echoContent red " ---> 未安装相应功能"
         fi
-        read -r -p "按回车键返回 Socks5 入站菜单..." _
+        read -r -p "按回车键返回 SOCKS5 入站菜单..." _
         socks5InboundRoutingMenu
         ;;
     3)
         updateSocks5InboundRules
-        read -r -p "按回车键返回 Socks5 入站菜单..." _
+        read -r -p "按回车键返回 SOCKS5 入站菜单..." _
         socks5InboundRoutingMenu
         ;;
     4)
@@ -11273,7 +11273,7 @@ socks5InboundRoutingMenu() {
         else
             echoContent red " ---> 未安装相应功能"
         fi
-        read -r -p "按回车键返回 Socks5 入站菜单..." _
+        read -r -p "按回车键返回 SOCKS5 入站菜单..." _
         socks5InboundRoutingMenu
         ;;
     *)
@@ -14326,7 +14326,7 @@ cronFunction() {
 # 账号管理
 manageAccount() {
     if [[ "${currentInstallProtocolType}" == ",20," ]]; then
-        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 Socks5 入站菜单管理配置"
+        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 SOCKS5 入站菜单管理配置"
         read -r -p "按回车键返回主菜单..." _
         menu
         return 0
@@ -15142,7 +15142,7 @@ subscribe() (
     readCustomPort
     readSingBoxConfig
     if [[ "${currentInstallProtocolType}" == ",20," ]]; then
-        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 Socks5 入站菜单管理配置"
+        echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 SOCKS5 入站菜单管理配置"
         return 1
     fi
     installSubscribe || return 1
@@ -16572,17 +16572,17 @@ menu() {
     checkWgetShowProgress
     echoContent skyBlue "────────────────────────────────────────────────────────────────"
     echoContent skyBlue "  [部署与账号]"
-    echoContent yellow "    1. 节点部署与重装  (黄金3件套 / 无域名Reality / 完整 / 自定义)"
-    echoContent yellow "    2. 账号与订阅管理  (查看节点 / 订阅链接 / 多用户)"
+    echoContent yellow "    1. 节点部署与重装  (3件套 / 免域名 / 完整安装 / 自定义)"
+    echoContent yellow "    2. 账号与订阅管理  (节点信息 / 订阅链接 / 增删用户)"
     echoContent skyBlue "\n  [协议与网络]"
-    echoContent yellow "    3. 协议与端口管理  (全协议改端口 / Reality SNI / Hy2带宽与BBR / TUIC)"
-    echoContent yellow "    4. 智能分流与落地  (WARP / IPv6 / Socks5落地 / DNS)"
-    echoContent yellow "    5. 站点与证书管理  (SSL证书 / CDN优选 / 伪装站 / 禁BT与黑名单)"
+    echoContent yellow "    3. 协议与端口管理  (改端口 / SNI / Hy2带宽 / TUIC)"
+    echoContent yellow "    4. 智能分流与落地  (WARP / IPv6 / SOCKS5 / DNS)"
+    echoContent yellow "    5. 站点与证书管理  (证书 / CDN / 伪装站 / 黑名单)"
     echoContent skyBlue "\n  [运维与诊断]"
-    echoContent green  "    6. 节点健康自检    (端口实测 / BBR / 证书 / Reality SNI探活)"
-    echoContent yellow "    7. 核心与日志管理  (Xray / sing-box 升级 / 切换核心 / 调试日志)"
-    echoContent yellow "    8. BBR 与系统调优  (安装原版 BBR+FQ / Swap / DD 脚本)"
-    echoContent yellow "    9. 脚本更新与卸载  (同步最新版 / 彻底清理)"
+    echoContent green  "    6. 节点健康自检    (端口连通 / BBR / 证书 / SNI)"
+    echoContent yellow "    7. 核心与日志管理  (升级核心 / 切换核心 / 查日志)"
+    echoContent yellow "    8. BBR 与系统调优  (原版 BBR+FQ / Swap / DD 脚本)"
+    echoContent yellow "    9. 脚本更新与卸载  (更新脚本 / 彻底卸载)"
     echoContent skyBlue "────────────────────────────────────────────────────────────────"
     echoContent skyBlue "    0. 退出脚本"
     echoContent red "================================================================"
@@ -16608,7 +16608,7 @@ menu() {
     5)
         siteCertMenu
         ;;
-    6)
+    6 | c | C)
         nodeHealthCheck
         ;;
     7)
@@ -16619,6 +16619,28 @@ menu() {
         ;;
     9)
         scriptMaintainMenu
+        ;;
+    s | S)
+        local rc=0
+        if [[ -z "${configPath}" ]]; then
+            echoContent red "\n ---> 未检测到已安装的协议配置，请先安装！"
+            read -r -p "按回车键返回主菜单..." _
+        elif [[ "${currentInstallProtocolType}" == ",20," ]]; then
+            echoContent yellow " ---> 仅安装 SOCKS5 入站，请通过 SOCKS5 入站菜单管理配置"
+            read -r -p "按回车键返回主菜单..." _
+        else
+            viewSubscriptionByUser || rc=$?
+            if [[ ${rc} -ne 2 ]]; then
+                read -r -p "按回车键返回主菜单..." _
+            fi
+        fi
+        menu
+        ;;
+    b | B)
+        blacklist 1
+        ;;
+    u | U)
+        updateV2RayAgent 1
         ;;
     *)
         echoContent red "\n ---> 输入编号无效，请重新输入 [0-9]"
