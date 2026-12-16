@@ -14877,15 +14877,18 @@ ${proxiesBlock}
 proxy-groups:
   - name: 默认代理
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Proxy.svg
     proxies:
       - 手动切换
 ${proxyNamesList}
   - name: 手动切换
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Static.svg
     proxies:
 ${proxyNamesList}
   - name: YouTube
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/YouTube.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14893,6 +14896,7 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: Google
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/Google.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14900,6 +14904,7 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: TikTok
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/TikTok.svg
     proxies:
       - 默认代理
       - 手动切换
@@ -14907,11 +14912,13 @@ ${proxyNamesList}
 ${proxyNamesList}
   - name: AdBlock
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/AdBlock.svg
     proxies:
       - REJECT
       - DIRECT
   - name: 直连
     type: select
+    icon: https://testingcf.jsdelivr.net/gh/AIsouler/MyClash@main/Icons/svg/China.svg
     proxies:
       - DIRECT
       - 默认代理
@@ -14993,27 +15000,31 @@ rules:
   - RULE-SET,PrivateDomain,直连
   - RULE-SET,PrivateIP,直连,no-resolve
 
-  # 2. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
+  # 2. WebRTC/STUN 防泄露拦截（覆盖标准 STUN 3478/5349 与 Google STUN 19302-19309）
+  - AND,((NETWORK,UDP),(DST-PORT,3478/5349)),REJECT
+  - AND,((NETWORK,UDP),(DST-PORT,19302-19309)),REJECT
+
+  # 3. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
   - RULE-SET,AdBlock,AdBlock
 
-  # 3. 常用海外服务专项分流
+  # 4. 常用海外服务专项分流
   - RULE-SET,YouTube,YouTube
   - RULE-SET,Google,Google
   - RULE-SET,GoogleIP,Google,no-resolve
   - RULE-SET,TikTok,TikTok
 
-  # 4. 大陆域名优先直连（置于 GlobalDomain 之前，确保国内站点 100% 优先直连）
+  # 5. 大陆域名优先直连（置于 GlobalDomain 之前，确保国内站点 100% 优先直连）
   - DOMAIN-SUFFIX,cn,直连
   - RULE-SET,ChinaDomain,直连
 
-  # 5. 全球海外加速域名
+  # 6. 全球海外加速域名
   - RULE-SET,GlobalDomain,默认代理
 
-  # 6. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  # 7. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
   - RULE-SET,ChinaIP,直连
   - GEOIP,CN,直连,no-resolve
 
-  # 7. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
+  # 8. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
   - MATCH,默认代理
 EOF
 
