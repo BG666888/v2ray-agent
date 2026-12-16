@@ -14840,6 +14840,11 @@ dns:
   fake-ip-filter:
     - '*.lan'
     - '*.local'
+    - '+.arpa'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.ntp.org.cn'
+    - '+.pool.ntp.org'
     - '*.msftncsi.com'
     - '*.msftconnecttest.com'
     - 'msftncsi.com'
