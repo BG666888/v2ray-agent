@@ -517,8 +517,8 @@ escapeSedReplacement() {
     printf '%s' "$1" | sed 's/[\\/&]/\\&/g'
 }
 
-# Restore every file if a multi-protocol user deletion fails.
-restoreXrayUserConfigs() {
+# Restore every file if a multi-protocol user change fails.
+restoreAccountFiles() {
     local backupDir=$1 file index=0 status=0
     shift
     for file in "$@"; do
@@ -529,19 +529,13 @@ restoreXrayUserConfigs() {
 }
 
 # Stage all changes before writing files and reloading the cores.
-deleteXrayUserByUUID() {
-    local uuidValue=$1 backupDir file tmpFile index=0 failed=false
+deleteManagedAccount() {
+    local uuidValue=$1 backupDir file index=0
     local -a files=()
-    [[ -n "${uuidValue}" && -n "${configPath}" ]] || return 1
+    [[ -n "$uuidValue" && "$uuidValue" != null ]] || return 1
+    while IFS= read -r file; do files+=("$file"); done < <(accountInboundFiles)
+    [[ ${#files[@]} -gt 0 ]] || return 1
     backupDir=$(mktemp -d "${TMPDIR:-/tmp}/v2ray-agent-delete.XXXXXX") || return 1
-    for file in "${configPath}"*_inbounds.json; do
-        [[ -f "${file}" ]] && files+=("${file}")
-    done
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        for file in "${singBoxConfigPath}06_hysteria2_inbounds.json" "${singBoxConfigPath}09_tuic_inbounds.json"; do
-            [[ -f "${file}" ]] && files+=("${file}")
-        done
-    fi
     for file in "${files[@]}"; do
         if ! cp -p "${file}" "${backupDir}/${index}.backup" ||
             ! jq -e --arg uuid "${uuidValue}" '
@@ -550,10 +544,8 @@ deleteXrayUserByUUID() {
                   .settings.clients |= map(select((.id? != $uuid) and (.password? != $uuid)))
                 elif (.settings.users? | type) == "array" then
                   .settings.users |= map(select(.auth? != $uuid))
-                elif .type == "hysteria2" and (.users? | type) == "array" then
-                  .users |= map(select(.password? != $uuid))
-                elif .type == "tuic" and (.users? | type) == "array" then
-                  .users |= map(select(.uuid? != $uuid))
+                elif (.users? | type) == "array" then
+                  .users |= map(select((.uuid // .password) != $uuid))
                 else . end)' "${file}" >"${backupDir}/${index}.json"; then
             rm -rf "${backupDir}"
             return 1
@@ -568,10 +560,17 @@ deleteXrayUserByUUID() {
             return 1
         }
     done
-    index=0
+    publishAccountFiles "$backupDir" "${files[@]}"
+}
+
+# Addition and removal share validation, rollback and service reload.
+publishAccountFiles() {
+    local backupDir=$1 file tmpFile index=0 failed=false
+    shift
+    local -a files=("$@")
     for file in "${files[@]}"; do
         if ! cmp -s "${backupDir}/${index}.backup" "${backupDir}/${index}.json"; then
-            tmpFile=$(mktemp "${file}.delete.XXXXXX") || {
+            tmpFile=$(mktemp "${file}.account.XXXXXX") || {
                 failed=true
                 break
             }
@@ -585,18 +584,19 @@ deleteXrayUserByUUID() {
         fi
         index=$((index + 1))
     done
-    if [[ "${failed}" == false ]] && ! "${ctlPath}" run -test -confdir "${configPath}"; then
+    if [[ "$failed" == false && "$coreInstallType" == 1 ]] && ! "$ctlPath" run -test -confdir "$xrayConfigPath"; then
         failed=true
     fi
     if [[ "${failed}" == false && -n "${singBoxConfigPath}" ]]; then
         local singBoxCtl="${singBoxConfigPath%/conf/config/}/sing-box"
         if ! "${singBoxCtl}" merge "${backupDir}/sing-box.json" -C "${singBoxConfigPath}" -D "${singBoxConfigPath%config/}" ||
+            ! socks5OutboundPrepareSingBoxMerged "$backupDir/sing-box.json" "$backupDir" "${singBoxConfigPath%/}" ||
             ! "${singBoxCtl}" check -c "${backupDir}/sing-box.json" -D "${singBoxConfigPath%config/}"; then
             failed=true
         fi
     fi
     if [[ "${failed}" == true ]]; then
-        if restoreXrayUserConfigs "${backupDir}" "${files[@]}"; then
+        if restoreAccountFiles "${backupDir}" "${files[@]}"; then
             rm -rf "${backupDir}"
         else
             echoContent red " ---> 恢复配置失败，备份保留在： ${backupDir}"
@@ -604,7 +604,7 @@ deleteXrayUserByUUID() {
         return 1
     fi
     if ! reloadCore transaction; then
-        if restoreXrayUserConfigs "${backupDir}" "${files[@]}" && reloadCore transaction; then
+        if restoreAccountFiles "${backupDir}" "${files[@]}" && reloadCore transaction; then
             rm -rf "${backupDir}"
         else
             echoContent red " ---> 恢复服务失败，备份保留在： ${backupDir}"
@@ -696,6 +696,9 @@ readNginxSubscribe() {
 # 检测安装方式
 readInstallType() {
     coreInstallType=
+    xrayConfigPath=
+    ctlPath=
+    realityStatus=
     configPath=
     singBoxConfigPath=
 
@@ -705,7 +708,8 @@ readInstallType() {
             # 检测xray-core
             if [[ -d "/etc/v2ray-agent/xray/conf" ]] && [[ -f "/etc/v2ray-agent/xray/conf/02_VLESS_TCP_inbounds.json" || -f "/etc/v2ray-agent/xray/conf/02_trojan_TCP_inbounds.json" || -f "/etc/v2ray-agent/xray/conf/06_hysteria2_inbounds.json" || -f "/etc/v2ray-agent/xray/conf/07_VLESS_vision_reality_inbounds.json" || -f "/etc/v2ray-agent/xray/conf/12_VLESS_XHTTP_inbounds.json" || -f "/etc/v2ray-agent/xray/conf/14_VLESS_XHTTP_TLS_inbounds.json" ]]; then
                 # xray-core
-                configPath=/etc/v2ray-agent/xray/conf/
+                xrayConfigPath=/etc/v2ray-agent/xray/conf/
+                configPath=$xrayConfigPath
                 ctlPath=/etc/v2ray-agent/xray/xray
                 coreInstallType=1
 
@@ -718,7 +722,7 @@ readInstallType() {
                 if [[ -f "${configPath}14_VLESS_XHTTP_TLS_inbounds.json" ]]; then
                     realityStatus=14
                 fi
-                if [[ -f "/etc/v2ray-agent/sing-box/sing-box" ]] && [[ -f "/etc/v2ray-agent/sing-box/conf/config/06_hysteria2_inbounds.json" || -f "/etc/v2ray-agent/sing-box/conf/config/09_tuic_inbounds.json" || -f "/etc/v2ray-agent/sing-box/conf/config/20_socks5_inbounds.json" ]]; then
+                if [[ -f "/etc/v2ray-agent/sing-box/sing-box" ]] && compgen -G "/etc/v2ray-agent/sing-box/conf/config/*_inbounds.json" >/dev/null; then
                     singBoxConfigPath=/etc/v2ray-agent/sing-box/conf/config/
                 fi
             fi
@@ -778,21 +782,21 @@ readInstallProtocolType() {
     [[ -n "${configPath}" && -d "${configPath}" ]] || return 0
 
     while read -r row; do
-        if echo "${row}" | grep -q VLESS_TCP_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_TCP_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}0,"
             frontingType=02_VLESS_TCP_inbounds
             if [[ "${coreInstallType}" == "2" ]]; then
                 singBoxVLESSVisionPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q VLESS_WS_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_WS_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}1,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=03_VLESS_WS_inbounds
                 singBoxVLESSWSPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q VLESS_XHTTP_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_XHTTP_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}12,"
             xrayVLESSRealityXHTTPort=$(jq -r .inbounds[0].port "${row}.json")
 
@@ -809,34 +813,34 @@ readInstallProtocolType() {
             #            fi
         fi
 
-        if echo "${row}" | grep -q 14_VLESS_XHTTP_TLS_inbounds; then
+        if echo "${row##*/}" | grep -q 14_VLESS_XHTTP_TLS_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}14,"
             xrayVLESSXHTTPTLSPort=$(jq -r '.inbounds[1].port' "${row}.json")
             xrayVLESSXHTTPTLSServerName=$(jq -r '.inbounds[0].streamSettings.tlsSettings.serverName' "${row}.json")
             [[ -z "${xrayVLESSXHTTPTLSServerName}" || "${xrayVLESSXHTTPTLSServerName}" == null ]] && xrayVLESSXHTTPTLSServerName=$(jq -r '.inbounds[0].streamSettings.xhttpSettings.host' "${row}.json")
         fi
 
-        if echo "${row}" | grep -q trojan_gRPC_inbounds; then
+        if echo "${row##*/}" | grep -q trojan_gRPC_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}2,"
         fi
-        if echo "${row}" | grep -q VMess_WS_inbounds; then
+        if echo "${row##*/}" | grep -q VMess_WS_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}3,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=05_VMess_WS_inbounds
                 singBoxVMessWSPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q trojan_TCP_inbounds; then
+        if echo "${row##*/}" | grep -q trojan_TCP_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}4,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=04_trojan_TCP_inbounds
                 singBoxTrojanPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q VLESS_gRPC_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_gRPC_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}5,"
         fi
-        if echo "${row}" | grep -q hysteria2_inbounds; then
+        if echo "${row##*/}" | grep -q hysteria2_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}6,"
             if [[ "${coreInstallType}" == "1" ]]; then
                 xrayHysteria2Port=$(jq -r '.inbounds[0].port' "${row}.json")
@@ -845,7 +849,7 @@ readInstallProtocolType() {
                 singBoxHysteria2Port=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q VLESS_vision_reality_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_vision_reality_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}7,"
             if [[ "${coreInstallType}" == "1" ]]; then
                 xrayVLESSRealityServerName=$(jq -r .inbounds[1].streamSettings.realitySettings.serverNames[0] "${row}.json")
@@ -877,7 +881,7 @@ readInstallProtocolType() {
                 fi
             fi
         fi
-        if echo "${row}" | grep -q VLESS_vision_gRPC_inbounds; then
+        if echo "${row##*/}" | grep -q VLESS_vision_gRPC_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}8,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingTypeReality=08_VLESS_vision_gRPC_inbounds
@@ -888,40 +892,40 @@ readInstallProtocolType() {
                 fi
             fi
         fi
-        if echo "${row}" | grep -q tuic_inbounds; then
+        if echo "${row##*/}" | grep -q tuic_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}9,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=09_tuic_inbounds
                 singBoxTuicPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q naive_inbounds; then
+        if echo "${row##*/}" | grep -q naive_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}10,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=10_naive_inbounds
                 singBoxNaivePort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q anytls_inbounds; then
+        if echo "${row##*/}" | grep -q anytls_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}13,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=13_anytls_inbounds
                 singBoxAnyTLSPort=$(jq .inbounds[0].listen_port "${row}.json")
             fi
         fi
-        if echo "${row}" | grep -q VMess_HTTPUpgrade_inbounds; then
+        if echo "${row##*/}" | grep -q VMess_HTTPUpgrade_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}11,"
             if [[ "${coreInstallType}" == "2" ]]; then
                 frontingType=11_VMess_HTTPUpgrade_inbounds
                 singBoxVMessHTTPUpgradePort=$(grep 'listen' "${nginxConfigPath}sing_box_VMess_HTTPUpgrade.conf" 2>/dev/null | awk '{print $2}')
             fi
         fi
-        if echo "${row}" | grep -q socks5_inbounds; then
+        if echo "${row##*/}" | grep -q socks5_inbounds; then
             currentInstallProtocolType="${currentInstallProtocolType}20,"
             singBoxSocks5Port=$(jq .inbounds[0].listen_port "${row}.json")
         fi
 
-    done < <(find "${configPath}" -name "*inbounds.json" | sort | awk -F "[.]" '{print $1}')
+    done < <(find "${configPath}" -maxdepth 1 -name "*inbounds.json" | sort | sed 's/[.]json$//')
 
     if [[ "${coreInstallType}" == "1" && -n "${singBoxConfigPath}" ]]; then
         if [[ -f "${singBoxConfigPath}06_hysteria2_inbounds.json" ]]; then
@@ -933,7 +937,7 @@ readInstallProtocolType() {
             singBoxTuicPort=$(jq .inbounds[0].listen_port "${singBoxConfigPath}09_tuic_inbounds.json")
         fi
     fi
-    if [[ "${coreInstallType}" == "1" && -f "${singBoxConfigPath}20_socks5_inbounds.json" ]]; then
+    if [[ "${coreInstallType}" == "1" && -n "$singBoxConfigPath" && -f "${singBoxConfigPath}20_socks5_inbounds.json" ]]; then
         currentInstallProtocolType="${currentInstallProtocolType}20,"
         singBoxSocks5Port=$(jq -r '.inbounds[0].listen_port' "${singBoxConfigPath}20_socks5_inbounds.json")
     fi
@@ -1320,34 +1324,37 @@ readLastInstallationConfig() {
 }
 # 卸载 sing-box
 unInstallSingBox() {
-    local type=$1
-    local hoppingTarget=${singBoxHysteria2Port}
-    [[ "${type}" != tuic ]] || hoppingTarget=${singBoxTuicPort}
-    deletePortHoppingRules "${type}" '' '' "${hoppingTarget}" || return 1
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        if [[ "${type}" == "tuic" && -f "${singBoxConfigPath}09_tuic_inbounds.json" ]]; then
-            rm -f "${singBoxConfigPath}09_tuic_inbounds.json"
-            echoContent green " ---> 删除sing-box tuic配置成功"
+    local type=$1 file hoppingTarget remaining backup
+    [[ -n "$singBoxConfigPath" && -d "$singBoxConfigPath" ]] || return 1
+    case "$type" in
+    tuic) file="${singBoxConfigPath}09_tuic_inbounds.json"; hoppingTarget=$singBoxTuicPort ;;
+    hysteria2) file="${singBoxConfigPath}06_hysteria2_inbounds.json"; hoppingTarget=$singBoxHysteria2Port ;;
+    *) return 1 ;;
+    esac
+    [[ -f "$file" ]] || return 1
+    # The merged config still contains the removed inbound. Count other fragments instead.
+    remaining=$(jq -n --arg file "$file" '[inputs | select(input_filename!=$file) | .inbounds[]?] | length' \
+        "$singBoxConfigPath"*.json) || return 1
+    backup=$(mktemp "${file}.backup.XXXXXX") || return 1
+    mv "$file" "$backup" || return 1
+    if [[ "$remaining" -gt 0 ]]; then
+        if ! singBoxMergeConfig || ! handleSingBox stop transaction || ! handleSingBox start transaction staged; then
+            mv "$backup" "$file" || return 1
+            singBoxMergeConfig && handleSingBox start transaction staged
+            return 1
         fi
-
-        if [[ "${type}" == "hysteria2" && -f "${singBoxConfigPath}06_hysteria2_inbounds.json" ]]; then
-            rm -f "${singBoxConfigPath}06_hysteria2_inbounds.json"
-            echoContent green " ---> 删除sing-box hysteria2配置成功"
-        fi
-        rm -f /etc/v2ray-agent/sing-box/conf/config.json
-    fi
-
-    readInstallType
-
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        echoContent yellow " ---> 检测到有其他配置，保留sing-box核心"
-        handleSingBox stop
-        handleSingBox start
     else
-        removeCoreService sing-box || return 1
-        rm -rf /etc/v2ray-agent/sing-box/*
-        echoContent green " ---> sing-box 卸载完成"
+        if ! removeCoreService sing-box; then
+            mv "$backup" "$file"
+            return 1
+        fi
+        rm -f "${singBoxConfigPath}../config.json" || return 1
     fi
+    rm -f "$backup" || return 1
+    deletePortHoppingRules "$type" '' '' "$hoppingTarget" || return 1
+    readInstallType
+    readInstallProtocolType
+    echoContent green " ---> 已移除 sing-box $type 入站"
 }
 
 # 检查文件目录以及path路径
@@ -1432,11 +1439,11 @@ readConfigHostPathUUID() {
                 currentHost=$(grep 'server_name' "${nginxConfigPath}sing_box_VMess_HTTPUpgrade.conf" 2>/dev/null | awk '{print $2}')
                 currentHost=${currentHost//;/}
             fi
-            currentUUID=$(jq -r .inbounds[0].users[0].uuid ${configPath}${frontingType}.json)
-            currentClients=$(jq -r .inbounds[0].users ${configPath}${frontingType}.json)
+            currentUUID=$(jq -r '.inbounds[0].users[0] | .uuid // .password // empty' "${configPath}${frontingType}.json")
+            currentClients=$(jq -r .inbounds[0].users "${configPath}${frontingType}.json")
         elif [[ -n "${frontingTypeReality}" ]]; then
-            currentUUID=$(jq -r .inbounds[0].users[0].uuid ${configPath}${frontingTypeReality}.json)
-            currentClients=$(jq -r .inbounds[0].users ${configPath}${frontingTypeReality}.json)
+            currentUUID=$(jq -r '.inbounds[0].users[0] | .uuid // .password // empty' "${configPath}${frontingTypeReality}.json")
+            currentClients=$(jq -r .inbounds[0].users "${configPath}${frontingTypeReality}.json")
         fi
     fi
 
@@ -3463,11 +3470,12 @@ xrayVersionManageMenu() {
 updateGeoSite() {
     echoContent yellow "\n来源 https://github.com/Loyalsoldier/v2ray-rules-dat"
 
+    [[ -n "${2:-}" || "$coreInstallType" == 1 ]] || return 1
     local version
     version=$(curl -s https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases?per_page=1 | jq -r '.[]|.tag_name')
     echoContent skyBlue "------------------------Version-------------------------------"
     echo "version:${version}"
-    local geoDir="${2:-${configPath}../}"
+    local geoDir="${2:-/etc/v2ray-agent/xray/}"
     local downloadStatus=0
     local -a wgetArgs=(-c -q)
     if [[ "${release}" != "alpine" && -n "${wgetShowProgressStatus}" ]]; then
@@ -3825,188 +3833,47 @@ handleXray() {
 
 # 读取Xray用户数据并初始化
 initXrayClients() {
-    local type=",${1:-},"
-    local newUUID=${2:-}
-    local newEmail=${3:-}
-    if [[ -n "${newUUID}" ]]; then
-        local newUser=
-        newUser="{\"id\":\"${newUUID}\",\"flow\":\"xtls-rprx-vision\",\"email\":\"${newEmail}-VLESS_TCP/TLS_Vision\"}"
-        currentClients=$(echo "${currentClients}" | jq -r ". +=[${newUser}]")
-    fi
-    local users=
-    users=[]
-    while read -r user; do
-        uuid=$(echo "${user}" | jq -r .id//.uuid//.auth)
-        email=$(echo "${user}" | jq -r .email//.name | awk -F "[-]" '{print $1}')
-        currentUser=
-        if echo "${type}" | grep -q "0"; then
-            currentUser="{\"id\":\"${uuid}\",\"flow\":\"xtls-rprx-vision\",\"email\":\"${email}-VLESS_TCP/TLS_Vision\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # VLESS WS
-        if echo "${type}" | grep -q ",1,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-VLESS_WS\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VLESS XHTTP
-        if echo "${type}" | grep -q ",12,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-VLESS_Reality_XHTTP\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VLESS XHTTP TLS tunnel
-        if echo "${type}" | grep -q ",14,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-VLESS_XHTTP_TLS\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # trojan grpc
-        if echo "${type}" | grep -q ",2,"; then
-            currentUser="{\"password\":\"${uuid}\",\"email\":\"${email}-Trojan_gRPC\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VMess WS
-        if echo "${type}" | grep -q ",3,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-VMess_WS\",\"alterId\": 0}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # trojan tcp
-        if echo "${type}" | grep -q ",4,"; then
-            currentUser="{\"password\":\"${uuid}\",\"email\":\"${email}-trojan_tcp\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # vless grpc
-        if echo "${type}" | grep -q ",5,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-vless_grpc\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # hysteria
-        if echo "${type}" | grep -q ",6,"; then
-            if [[ "${coreInstallType}" == "1" ]]; then
-                currentUser="{\"auth\":\"${uuid}\",\"email\":\"${email}-xray_hysteria2\"}"
-            else
-                currentUser="{\"password\":\"${uuid}\",\"name\":\"${email}-singbox_hysteria2\"}"
-            fi
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # vless reality vision
-        if echo "${type}" | grep -q ",7,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-vless_reality_vision\",\"flow\":\"xtls-rprx-vision\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # vless reality grpc
-        if echo "${type}" | grep -q ",8,"; then
-            currentUser="{\"id\":\"${uuid}\",\"email\":\"${email}-vless_reality_grpc\",\"flow\":\"\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # tuic
-        if echo "${type}" | grep -q ",9,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"password\":\"${uuid}\",\"name\":\"${email}-singbox_tuic\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-    done < <(echo "${currentClients}" | jq -c '.[]')
-    echo "${users}"
+    jq -ce --arg type "$1" --arg id "${2:-}" --arg name "${3:-}" '
+      def credential: .id // .uuid // .auth // .password;
+      (if $id!="" then . + [{uuid:$id,name:$name}] else . end) |
+      map(credential as $id |
+        ((.email // .name // .username // "") | split("-")[0]) as $name |
+        if ($id|type)!="string" or $id=="" or $id=="null" then error("Missing account credential")
+        elif $type=="0" then {"id":$id,"flow":"xtls-rprx-vision","email":($name+"-VLESS_TCP/TLS_Vision")}
+        elif $type=="1" then {"id":$id,"email":($name+"-VLESS_WS")}
+        elif $type=="12" then {"id":$id,"email":($name+"-VLESS_Reality_XHTTP")}
+        elif $type=="14" then {"id":$id,"email":($name+"-VLESS_XHTTP_TLS")}
+        elif $type=="2" then {"password":$id,"email":($name+"-Trojan_gRPC")}
+        elif $type=="3" then {"id":$id,"email":($name+"-VMess_WS"),"alterId":0}
+        elif $type=="4" then {"password":$id,"email":($name+"-trojan_tcp")}
+        elif $type=="5" then {"id":$id,"email":($name+"-vless_grpc")}
+        elif $type=="6" then {"auth":$id,"email":($name+"-xray_hysteria2")}
+        elif $type=="7" then {"id":$id,"email":($name+"-vless_reality_vision"),"flow":"xtls-rprx-vision"}
+        elif $type=="8" then {"id":$id,"email":($name+"-vless_reality_grpc"),"flow":""}
+        elif $type=="9" then {"uuid":$id,"password":$id,"name":($name+"-singbox_tuic")}
+        else error("Unsupported protocol") end)' <<<"$currentClients"
 }
 # 读取singbox用户数据并初始化
 initSingBoxClients() {
-    local type=",${1:-},"
-    local newUUID=${2:-}
-    local newName=${3:-}
-
-    if [[ -n "${newUUID}" ]]; then
-        local newUser=
-        newUser="{\"uuid\":\"${newUUID}\",\"flow\":\"xtls-rprx-vision\",\"name\":\"${newName}-VLESS_TCP/TLS_Vision\"}"
-        currentClients=$(echo "${currentClients}" | jq -r ". +=[${newUser}]")
-    fi
-    local users=
-    users=[]
-    while read -r user; do
-        uuid=$(echo "${user}" | jq -r .uuid//.id//.password)
-        name=$(echo "${user}" | jq -r .name//.email//.username | awk -F "[-]" '{print $1}')
-        currentUser=
-        # VLESS Vision
-        if echo "${type}" | grep -q ",0,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"flow\":\"xtls-rprx-vision\",\"name\":\"${name}-VLESS_TCP/TLS_Vision\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VLESS WS
-        if echo "${type}" | grep -q ",1,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"name\":\"${name}-VLESS_WS\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VMess ws
-        if echo "${type}" | grep -q ",3,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"name\":\"${name}-VMess_WS\",\"alterId\": 0}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # trojan
-        if echo "${type}" | grep -q ",4,"; then
-            currentUser="{\"password\":\"${uuid}\",\"name\":\"${name}-Trojan_TCP\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # VLESS Reality Vision
-        if echo "${type}" | grep -q ",7,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"flow\":\"xtls-rprx-vision\",\"name\":\"${name}-VLESS_Reality_Vision\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VLESS Reality gRPC
-        if echo "${type}" | grep -q ",8,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"name\":\"${name}-VLESS_Reality_gPRC\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # hysteria2
-        if echo "${type}" | grep -q ",6,"; then
-            currentUser="{\"password\":\"${uuid}\",\"name\":\"${name}-singbox_hysteria2\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # tuic
-        if echo "${type}" | grep -q ",9,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"password\":\"${uuid}\",\"name\":\"${name}-singbox_tuic\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        # naive
-        if echo "${type}" | grep -q ",10,"; then
-            currentUser="{\"password\":\"${uuid}\",\"username\":\"${name}-singbox_naive\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # VMess HTTPUpgrade
-        if echo "${type}" | grep -q ",11,"; then
-            currentUser="{\"uuid\":\"${uuid}\",\"name\":\"${name}-VMess_HTTPUpgrade\",\"alterId\": 0}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-        # anytls
-        if echo "${type}" | grep -q ",13,"; then
-            currentUser="{\"password\":\"${uuid}\",\"name\":\"${name}-anytls\"}"
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-        if echo "${type}" | grep -q ",20,"; then
-            currentUser="{\"username\":\"${uuid}\",\"password\":\"${uuid}\"}"
-
-            users=$(echo "${users}" | jq -r ". +=[${currentUser}]")
-        fi
-
-    done < <(echo "${currentClients}" | jq -c '.[]')
-    echo "${users}"
+    jq -ce --arg type "$1" --arg id "${2:-}" --arg name "${3:-}" '
+      def credential: .id // .uuid // .auth // .password;
+      (if $id!="" then . + [{uuid:$id,name:$name}] else . end) |
+      map(credential as $id |
+        ((.email // .name // .username // "") | split("-")[0]) as $name |
+        if ($id|type)!="string" or $id=="" or $id=="null" then error("Missing account credential")
+        elif $type=="0" then {"uuid":$id,"flow":"xtls-rprx-vision","name":($name+"-VLESS_TCP/TLS_Vision")}
+        elif $type=="1" then {"uuid":$id,"name":($name+"-VLESS_WS")}
+        elif $type=="3" then {"uuid":$id,"name":($name+"-VMess_WS"),"alterId":0}
+        elif $type=="4" then {"password":$id,"name":($name+"-Trojan_TCP")}
+        elif $type=="7" then {"uuid":$id,"flow":"xtls-rprx-vision","name":($name+"-VLESS_Reality_Vision")}
+        elif $type=="8" then {"uuid":$id,"name":($name+"-VLESS_Reality_gPRC")}
+        elif $type=="6" then {"password":$id,"name":($name+"-singbox_hysteria2")}
+        elif $type=="9" then {"uuid":$id,"password":$id,"name":($name+"-singbox_tuic")}
+        elif $type=="10" then {"password":$id,"username":($name+"-singbox_naive")}
+        elif $type=="11" then {"uuid":$id,"name":($name+"-VMess_HTTPUpgrade"),"alterId":0}
+        elif $type=="13" then {"password":$id,"name":($name+"-anytls")}
+        elif $type=="20" then {"username":$id,"password":$id}
+        else error("Unsupported protocol") end)' <<<"$currentClients"
 }
 
 # 初始化hysteria端口
@@ -4897,90 +4764,90 @@ addSingBoxRouteRule() {
     # 路由文件名称
     local routingName=$3
     local writeMode=${4:-ask}
-    # 读取上次安装内容
-    local shouldMergeHistory=false
+    [[ -n "$singBoxConfigPath" && -n "$domainList" ]] || return 1
+    local file="${singBoxConfigPath}${routingName}.json"
+    local domainsFile="${singBoxConfigPath}${routingName}.domains"
+    local historyRouteStatus old='{}' shouldMergeHistory=false rules wgStrategy=""
+
     if [[ "${writeMode}" == "append" ]]; then
         shouldMergeHistory=true
-    elif [[ "${writeMode}" != "overwrite" ]]; then
-        if [[ -f "${singBoxConfigPath}${routingName}.domains" || -f "${singBoxConfigPath}${routingName}.json" ]]; then
-            read -r -p "读取到上次的配置，是否保留 ？[y/n]:" historyRouteStatus
-            if [[ "${historyRouteStatus}" == "y" ]]; then
-                shouldMergeHistory=true
-            fi
+    elif [[ "${writeMode}" != "overwrite" && -f "$file" ]]; then
+        read -r -p "读取到上次的配置，是否保留 ？[y/n]:" historyRouteStatus
+        if [[ "$historyRouteStatus" == "y" ]]; then
+            shouldMergeHistory=true
         fi
     fi
-    if [[ "${shouldMergeHistory}" == "true" ]]; then
-        if [[ -f "${singBoxConfigPath}${routingName}.domains" ]]; then
-            local savedDomains
-            savedDomains=$(paste -sd ',' "${singBoxConfigPath}${routingName}.domains" 2>/dev/null)
-            if [[ -n "${savedDomains}" ]]; then
-                domainList="${domainList},${savedDomains}"
-            fi
-        elif [[ -f "${singBoxConfigPath}${routingName}.json" ]]; then
-            domainList="${domainList},$(jq -rc '.route.rules[0].rule_set[]?' "${singBoxConfigPath}${routingName}.json" 2>/dev/null | sed -E "s/_${routingName}\$//" | awk -F "[_]" '{print $1}' | paste -sd ',')"
-            domainList="${domainList},$(jq -rc '.route.rules[0].domain_regex[]?' "${singBoxConfigPath}${routingName}.json" 2>/dev/null | sed -E 's/^\.\*//; s/\.\*$//; s/^\^\(\[a-zA-Z0-9_-\]\+\\\.\)\*//; s/\\//g; s/\.+$//' | paste -sd ',')"
-        fi
+
+    if [[ "$shouldMergeHistory" == true && -f "$file" ]]; then
+        old=$(jq -ce 'select(.route.rules | type=="array" and length>=1)' "$file") || return 1
     fi
+
     domainList=$(echo "${domainList}" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/\.+$//' | grep -v '^$' | awk '!seen[$0]++' | paste -sd ',')
-    local rules=
-    rules=$(initSingBoxRules "${domainList}" "${routingName}")
-    # domain精确匹配规则
-    local domainRules=
-    domainRules=$(echo "${rules}" | jq .domainRules)
+    [[ -n "$domainList" ]] || return 1
 
-    # ruleSet规则集
-    local ruleSet=
-    ruleSet=$(echo "${rules}" | jq .ruleSet)
-
-    # ruleSet规则tag
-    local ruleSetTag=[]
-    if [[ "$(echo "${ruleSet}" | jq '.|length')" != "0" ]]; then
-        ruleSetTag=$(echo "${ruleSet}" | jq '.|map(.tag)')
+    rules=$(initSingBoxRules "$domainList" "$routingName") || return 1
+    if [[ "$outboundTag" == "wireguard_endpoints_IPv4" ]]; then
+        wgStrategy="ipv4_only"
+    elif [[ "$outboundTag" == "wireguard_endpoints_IPv6" ]]; then
+        wgStrategy="ipv6_only"
     fi
 
-    local ruleActionBlock=""
-    if echo "${outboundTag}" | grep -q "block"; then
-        ruleActionBlock="\"action\": \"reject\""
+    # Merge the original JSON. Regexes and rule-set tags cannot be decoded back to input names.
+    jq -en --arg tag "$outboundTag" --arg wgStrategy "$wgStrategy" --argjson old "$old" --argjson new "$rules" '
+      def list: if .==null then [] elif type=="array" then . else [.] end;
+      (($old.route.rules // []) | map(select((.action // "") != "resolve")) | .[0] // {}) as $prev |
+      (($old.route.rule_set // []) + $new.ruleSet | unique_by(.tag)) as $sets |
+      (($prev.domain_regex | list) + $new.domainRules | unique |
+        if $tag=="cn_block_outbound" then map(select(.!="^([a-zA-Z0-9_-]+\\.)*cn")) else . end) as $regex |
+      (($prev.rule_set | list) + [$new.ruleSet[].tag] | unique) as $tags |
+      select(($tags|length)>0 or ($regex|length)>0) |
+      (if $tag=="cn_block_outbound" or $tag=="block_domain_outbound" then {action:"reject"}
+       else {action:"route",outbound:$tag} end) as $action |
+      (if $wgStrategy != "" then
+         [{rule_set:$tags,domain_regex:$regex,action:"resolve",strategy:$wgStrategy}]
+       else [] end) as $wgResolve |
+      {route:{rules:($wgResolve + [($prev | del(.action,.outbound,.strategy)) + {rule_set:$tags,domain_regex:$regex} + $action])}} |
+      if ($sets|length)>0 then .route.rule_set=$sets else . end' >"$file.tmp" || {
+        rm -f "$file.tmp"
+        return 1
+    }
+    mv -f "$file.tmp" "$file" || {
+        rm -f "$file.tmp"
+        return 1
+    }
+
+    local newDomains
+    newDomains=$(echo "${domainList}" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/\.+$//' | grep -v '^$')
+    if [[ "$shouldMergeHistory" == true && -f "$domainsFile" ]]; then
+        { cat "$domainsFile"; printf '%s\n' "$newDomains"; } | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/\.+$//' | grep -v '^$' | awk '!seen[$0]++' >"${domainsFile}.tmp" &&
+            mv -f "${domainsFile}.tmp" "$domainsFile"
+    elif [[ -n "$newDomains" ]]; then
+        printf '%s\n' "$newDomains" | awk '!seen[$0]++' >"${domainsFile}.tmp" &&
+            mv -f "${domainsFile}.tmp" "$domainsFile"
     else
-        ruleActionBlock="\"action\": \"route\", \"outbound\": \"${outboundTag}\""
+        rm -f "$domainsFile"
     fi
-
-    local wgResolveRule=""
-    if [[ "${outboundTag}" == "wireguard_endpoints_IPv4" ]]; then
-        wgResolveRule="{\"rule_set\":${ruleSetTag},\"domain_regex\":${domainRules},\"action\":\"resolve\",\"strategy\":\"ipv4_only\"},"
-    elif [[ "${outboundTag}" == "wireguard_endpoints_IPv6" ]]; then
-        wgResolveRule="{\"rule_set\":${ruleSetTag},\"domain_regex\":${domainRules},\"action\":\"resolve\",\"strategy\":\"ipv6_only\"},"
-    fi
-
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        cat <<EOF >"${singBoxConfigPath}${routingName}.json"
-{
-  "route": {
-    "rules": [
-      ${wgResolveRule}
-      {
-        "rule_set":${ruleSetTag},
-        "domain_regex":${domainRules},
-        ${ruleActionBlock}
-      }
-    ],
-    "rule_set":${ruleSet}
-  }
 }
-EOF
-        if jq 'if .route.rule_set == [] then del(.route.rule_set) else . end' "${singBoxConfigPath}${routingName}.json" >"${singBoxConfigPath}${routingName}_tmp.json" &&
-            mv "${singBoxConfigPath}${routingName}_tmp.json" "${singBoxConfigPath}${routingName}.json"; then
-            if [[ -n "${domainList}" ]]; then
-                echo "${domainList}" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/\.+$//' | grep -v '^$' | awk '!seen[$0]++' >"${singBoxConfigPath}${routingName}.domains"
-            else
-                rm -f "${singBoxConfigPath}${routingName}.domains"
-            fi
-        else
-            rm -f "${singBoxConfigPath}${routingName}_tmp.json"
-            return 1
-        fi
-    fi
 
+# Upgrade both IP fragments together. Older installs share a single block outbound.
+migrateSingBoxBlocks() {
+    local name file tag
+    [[ -n "$singBoxConfigPath" ]] || return 1
+    for name in block_domain_route cn_block_route block_ip_route cn_block_ip_route; do
+        file="${singBoxConfigPath}${name}.json"
+        [[ -f "$file" ]] || continue
+        socks5OutboundJsonWrite "$file" -e '
+          .route.rules |= map(if (.outbound | IN("block_domain_outbound","cn_block_outbound","block_ip_outbound"))
+            then del(.outbound) | .action="reject" else . end)' || return 1
+    done
+    for tag in block_domain_outbound cn_block_outbound block_ip_outbound; do
+        [[ -f "${singBoxConfigPath}${tag}.json" ]] || continue
+        # Keep the outbound if a custom fragment still depends on it.
+        if jq -es --arg tag "$tag" 'all(.. | objects; .outbound!=$tag and .final!=$tag and .detour!=$tag)' \
+            "$singBoxConfigPath"*.json >/dev/null; then
+            removeSingBoxConfig "$tag" || return 1
+        fi
+    done
 }
 
 # 移除sing-box route rule
@@ -5029,9 +4896,8 @@ EOF
 }
 EOF
     elif echo "${tag}" | grep -q "block"; then
-        # 新版 sing-box 1.11+ 已废弃 type: "block" 出站，阻断统一由路由规则 action: "reject" 处理
-        rm -f "${singBoxConfigPath}${tag}.json" >/dev/null 2>&1
-        return 0
+        # Blocking is a route action. Never create a direct outbound for a block tag.
+        return 1
     else
         cat <<EOF >"${singBoxConfigPath}${tag}.json"
 {
@@ -5307,7 +5173,7 @@ initSingBoxHysteria2Config() {
             "tag": "hysteria2",
             "listen": "::",
             "listen_port": ${hysteriaPort},
-            "users": $(initXrayClients 6),
+            "users": $(initSingBoxClients 6),
             "up_mbps":${hysteria2ClientDownloadSpeed},
             "down_mbps":${hysteria2ClientUploadSpeed},
             "tls": {
@@ -5556,7 +5422,8 @@ initSingBoxPort() {
 # 初始化Xray 配置文件
 initXrayConfig() {
     coreInstallType=1
-    configPath=/etc/v2ray-agent/xray/conf/
+    xrayConfigPath=/etc/v2ray-agent/xray/conf/
+    configPath=$xrayConfigPath
     mkdir -p "${configPath}"
     echoContent skyBlue "\n进度 $2/${totalProgress} : 初始化Xray配置"
     echo
@@ -5604,7 +5471,7 @@ initXrayConfig() {
     fi
 
     if [[ -n "${uuid}" ]]; then
-        currentClients='[{"id":"'${uuid}'","add":"'${add}'","flow":"xtls-rprx-vision","email":"'${customEmail}'"}]'
+        currentClients=$(jq -cn --arg id "$uuid" --arg name "$customEmail" '[{id:$id,email:$name}]') || return 1
         echoContent green "\n ${customEmail}:${uuid}"
         echo
     fi
@@ -5949,6 +5816,7 @@ EOF
       "listen": "127.0.0.1",
       "port": 45987,
       "protocol": "vless",
+      "tag": "VLESSReality",
       "settings": {
         "clients": $(initXrayClients 7),
         "decryption": "none",
@@ -6129,7 +5997,7 @@ initSingBoxConfig() {
     fi
 
     if [[ -n "${uuid}" ]]; then
-        currentClients='[{"uuid":"'${uuid}'","flow":"xtls-rprx-vision","name":"'${customEmail}'"}]'
+        currentClients=$(jq -cn --arg id "$uuid" --arg name "$customEmail" '[{id:$id,email:$name}]') || return 1
         echoContent yellow "\n ${customEmail}:${uuid}"
     fi
 
@@ -6403,6 +6271,7 @@ EOF
     "inbounds": [
         {
             "type": "trojan",
+            "tag": "trojanTCP",
             "listen": "::",
             "listen_port": ${result[-1]},
             "users": $(initSingBoxClients 4),
@@ -8881,33 +8750,20 @@ customUUID() {
     read -r -p "请输入合法的UUID，[回车]随机UUID:" currentCustomUUID
     echo
     if [[ -z "${currentCustomUUID}" ]]; then
-        if [[ "${selectInstallType}" == "1" || "${coreInstallType}" == "1" ]]; then
-            currentCustomUUID=$(${ctlPath} uuid)
-        elif [[ "${selectInstallType}" == "2" || "${coreInstallType}" == "2" ]]; then
-            currentCustomUUID=$(${ctlPath} generate uuid)
+        if [[ "${coreInstallType}" == "1" ]]; then
+            currentCustomUUID=$("$ctlPath" uuid) || return 1
+        elif [[ "${coreInstallType}" == "2" ]]; then
+            currentCustomUUID=$("$ctlPath" generate uuid) || return 1
         fi
 
         echoContent yellow "uuid：${currentCustomUUID}\n"
-
     else
         if ! isValidUUID "${currentCustomUUID}"; then
             echoContent red " ---> UUID 格式不合法（需标准 8-4-4-4-12 十六进制）"
             return 1
         fi
-        local checkUUID=
-        if [[ "${coreInstallType}" == "1" ]]; then
-            local referenceConfig
-            referenceConfig=$(getXrayAccountReferenceConfig) || return 1
-            checkUUID=$(jq -r --arg currentUUID "$currentCustomUUID" '(.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users)[]? | select(.id == $currentUUID or .password == $currentUUID or .auth == $currentUUID) | .email // .name' "${referenceConfig}")
-        elif [[ "${coreInstallType}" == "2" ]]; then
-            checkUUID=$(jq -r --arg currentUUID "$currentCustomUUID" ".inbounds[0].users[] | select(.uuid == \$currentUUID) | .name//.username" ${configPath}${frontingType}.json)
-        fi
-
-        if [[ -n "${checkUUID}" ]]; then
-            echoContent red " ---> UUID不可重复"
-            return 1
-        fi
     fi
+    [[ -n "$currentCustomUUID" && "$currentCustomUUID" != null ]]
 }
 
 # 自定义email
@@ -8924,46 +8780,91 @@ customUserEmail() {
             echoContent red " ---> email格式不合法，仅允许字母、数字及 . _ @ -"
             continue
         fi
-        local checkEmail=
-        local currentEmailKey
-        currentEmailKey=$(accountUserKey "${currentCustomEmail}")
-        if [[ "${coreInstallType}" == "1" ]]; then
-            local referenceConfig
-            referenceConfig=$(getXrayAccountReferenceConfig) || return 1
-            checkEmail=$(jq -r --arg currentEmail "$currentEmailKey" '(.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users)[]? | select((.email // .name // "") | split("-")[0] == $currentEmail) | .email // .name' "${referenceConfig}")
-        elif [[ "${coreInstallType}" == "2" ]]; then
-            checkEmail=$(jq -r --arg currentEmail "$currentEmailKey" '.inbounds[0].users[]? | select((.name // .username // "") | split("-")[0] == $currentEmail) | .name // .username' "${configPath}${frontingType}.json")
-        fi
-
-        if [[ -n "${checkEmail}" ]]; then
-            echoContent red " ---> email不可重复"
-            return 1
-        fi
         break
     done
 }
 
-# addUser 事务回滚辅助：恢复备份配置并在全部成功后再清理临时目录
-rollbackAddUserConfigs() {
-    local backupDir=$1
-    local rc=0
-    if [[ -d "${backupDir}/primary" ]] && compgen -G "${backupDir}/primary/*.json" >/dev/null; then
-        if ! cp -pf "${backupDir}/primary/"*.json "${configPath}" 2>/dev/null; then
-            rc=1
-        fi
-    fi
-    if [[ -d "${backupDir}/singbox" && -n "${singBoxConfigPath}" ]] && compgen -G "${backupDir}/singbox/*.json" >/dev/null; then
-        if ! cp -pf "${backupDir}/singbox/"*.json "${singBoxConfigPath}" 2>/dev/null; then
-            rc=1
-        fi
-    fi
-    if ((rc != 0)); then
-        echoContent red " ---> [严重] 无法从临时备份 ${backupDir} 完整恢复配置，已保留备份目录请手动检查"
-        return 1
-    fi
-    rm -rf "${backupDir}"
-    return 0
+# Enumerate only managed account files, with a separate root for each core.
+accountInboundFiles() {
+    local dir file
+    for dir in "$xrayConfigPath" "$singBoxConfigPath"; do
+        [[ -n "$dir" ]] || continue
+        for file in "$dir"*_inbounds.json; do
+            [[ -f "$file" ]] || continue
+            case "${file##*/}" in
+            02_VLESS_TCP_inbounds.json | 03_VLESS_WS_inbounds.json | 04_trojan_TCP_inbounds.json | \
+            05_VMess_WS_inbounds.json | 06_hysteria2_inbounds.json | 07_VLESS_vision_reality_inbounds.json | \
+            08_VLESS_vision_gRPC_inbounds.json) ;;
+            04_trojan_gRPC_inbounds.json | 06_VLESS_gRPC_inbounds.json | 12_VLESS_XHTTP_inbounds.json | \
+            14_VLESS_XHTTP_TLS_inbounds.json) [[ "$dir" == "$xrayConfigPath" ]] || continue ;;
+            09_tuic_inbounds.json | 10_naive_inbounds.json | 11_VMess_HTTPUpgrade_inbounds.json | \
+            13_anytls_inbounds.json) [[ "$dir" == "$singBoxConfigPath" ]] || continue ;;
+            *) continue ;;
+            esac
+            printf '%s\n' "$file"
+        done
+    done
 }
+
+# Append the new account to each file without replacing protocol-specific users.
+stageAccountAddition() {
+    local file=$1 uuid=$2 email=$3 input=$4 type clients field currentClients='[]'
+    case "${file##*/}" in
+    02_VLESS_TCP_inbounds.json) type=0 ;;
+    03_VLESS_WS_inbounds.json) type=1 ;;
+    04_trojan_gRPC_inbounds.json) type=2 ;;
+    05_VMess_WS_inbounds.json) type=3 ;;
+    06_VLESS_gRPC_inbounds.json) type=5 ;;
+    *) type=${file##*/}; type=${type%%_*}; type=${type#0} ;;
+    esac
+    if [[ -n "$singBoxConfigPath" && "$file" == "$singBoxConfigPath"* ]]; then
+        clients=$(initSingBoxClients "$type" "$uuid" "$email") || return 1
+        field='.inbounds[0].users'
+    else
+        clients=$(initXrayClients "$type" "$uuid" "$email") || return 1
+        case "$type" in
+        6) field='.inbounds[0].settings.users' ;;
+        7) field='.inbounds[1].settings.clients' ;;
+        *) field='.inbounds[0].settings.clients' ;;
+        esac
+    fi
+    jq -e --argjson clients "$clients" "
+      select((\$clients|length)==1 and ($field|type)==\"array\") |
+      $field += \$clients" "$input"
+}
+
+addManagedAccounts() (
+    local count=$1 work file index=0
+    local -a files=()
+    while IFS= read -r file; do files+=("$file"); done < <(accountInboundFiles)
+    [[ ${#files[@]} -gt 0 ]] || return 1
+    work=$(mktemp -d "${TMPDIR:-/tmp}/v2ray-agent-add.XXXXXX") || return 1
+    trap 'rm -rf "$work"' EXIT
+    for file in "${files[@]}"; do
+        cp -p "$file" "$work/$index.backup" || return 1
+        cp -p "$file" "$work/$index.json" || return 1
+        index=$((index + 1))
+    done
+    while [[ $count -gt 0 ]]; do
+        customUUID || return 1
+        customUserEmail || return 1
+        if ! jq -es --arg id "$currentCustomUUID" --arg key "$(accountUserKey "$currentCustomEmail")" '
+          all(.[] | .inbounds[]? | (.settings.clients[]?,.settings.users[]?,.users[]?);
+            (.id!=$id and .uuid!=$id and .auth!=$id and .password!=$id) and
+            ((.email // .name // .username // "") | split("-")[0] != $key))' "$work/"*.json >/dev/null; then
+            echoContent red " ---> UUID 或用户名重复，或无法读取账号配置"
+            return 1
+        fi
+        for index in "${!files[@]}"; do
+            file=${files[index]}
+            stageAccountAddition "$file" "$currentCustomUUID" "$currentCustomEmail" "$work/$index.json" >"$work/next" || return 1
+            cat "$work/next" >"$work/$index.json" || return 1
+        done
+        count=$((count - 1))
+    done
+    trap - EXIT
+    publishAccountFiles "$work" "${files[@]}"
+)
 
 # 添加用户
 addUser() {
@@ -8972,204 +8873,12 @@ addUser() {
     if [[ -z "${userNum}" ]]; then
         return 0
     fi
-    if ! [[ "${userNum}" =~ ^[1-9][0-9]*$ ]]; then
+    if [[ ! "$userNum" =~ ^[1-9][0-9]*$ ]]; then
         echoContent red " ---> 输入有误，请输入正整数"
         return 1
     fi
-    local userConfig=
-    if [[ "${coreInstallType}" == "1" ]]; then
-        userConfig=".inbounds[0].settings.clients"
-    elif [[ "${coreInstallType}" == "2" ]]; then
-        userConfig=".inbounds[0].users"
-    fi
-    local backupDir
-    backupDir=$(mktemp -d /tmp/v2ray-agent-adduser.XXXXXX) || {
-        echoContent red " ---> 创建临时备份目录失败，已取消添加"
-        return 1
-    }
-    mkdir -p "${backupDir}/primary"
-    cp -pf "${configPath}"*.json "${backupDir}/primary/" 2>/dev/null || true
-    if [[ -n "${singBoxConfigPath}" && -d "${singBoxConfigPath}" && "${singBoxConfigPath}" != "${configPath}" ]]; then
-        mkdir -p "${backupDir}/singbox"
-        cp -pf "${singBoxConfigPath}"*.json "${backupDir}/singbox/" 2>/dev/null || true
-    fi
-    local addUserFailed=false
-    while [[ ${userNum} -gt 0 ]]; do
-        readConfigHostPathUUID
-        local users=
-        ((userNum--)) || true
-
-        customUUID || { addUserFailed=true; break; }
-        customUserEmail || { addUserFailed=true; break; }
-
-        uuid=${currentCustomUUID}
-        email=${currentCustomEmail}
-
-        # VLESS TCP
-        if echo "${currentInstallProtocolType}" | grep -q ",0,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 0 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 0 "${uuid}" "${email}")
-            fi
-            jqUpdateJsonFile "${configPath}02_VLESS_TCP_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # VLESS WS
-        if echo "${currentInstallProtocolType}" | grep -q ",1,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 1 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 1 "${uuid}" "${email}")
-            fi
-
-            jqUpdateJsonFile "${configPath}03_VLESS_WS_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # VLESS XHTTP TLS tunnel
-        if echo "${currentInstallProtocolType}" | grep -q ",14," && [[ -f "${configPath}14_VLESS_XHTTP_TLS_inbounds.json" ]]; then
-            local clients
-            clients=$(initXrayClients 14 "${uuid}" "${email}")
-            jqUpdateJsonFile "${configPath}14_VLESS_XHTTP_TLS_inbounds.json" --argjson clients "${clients}" '.inbounds[0].settings.clients = $clients' || { addUserFailed=true; break; }
-        fi
-        # VLESS Reality XHTTP
-        if echo "${currentInstallProtocolType}" | grep -q ",12," && [[ -f "${configPath}12_VLESS_XHTTP_inbounds.json" ]]; then
-            local clients
-            clients=$(initXrayClients 12 "${uuid}" "${email}")
-            jqUpdateJsonFile "${configPath}12_VLESS_XHTTP_inbounds.json" --argjson clients "${clients}" '.inbounds[0].settings.clients = $clients' || { addUserFailed=true; break; }
-        fi
-
-        # trojan grpc
-        if echo "${currentInstallProtocolType}" | grep -q ",2,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 2 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 2 "${uuid}" "${email}")
-            fi
-
-            jqUpdateJsonFile "${configPath}04_trojan_gRPC_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-        # VMess WS
-        if echo "${currentInstallProtocolType}" | grep -q ",3,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 3 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 3 "${uuid}" "${email}")
-            fi
-
-            jqUpdateJsonFile "${configPath}05_VMess_WS_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-        # trojan tcp
-        if echo "${currentInstallProtocolType}" | grep -q ",4,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 4 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 4 "${uuid}" "${email}")
-            fi
-            jqUpdateJsonFile "${configPath}04_trojan_TCP_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # vless grpc
-        if echo "${currentInstallProtocolType}" | grep -q ",5,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 5 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 5 "${uuid}" "${email}")
-            fi
-            jqUpdateJsonFile "${configPath}06_VLESS_gRPC_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # vless reality vision
-        if echo "${currentInstallProtocolType}" | grep -q ",7,"; then
-            local clients=
-            local realityUserConfig=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 7 "${uuid}" "${email}")
-                realityUserConfig=".inbounds[1].settings.clients"
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 7 "${uuid}" "${email}")
-                realityUserConfig=".inbounds[0].users"
-            fi
-            jqUpdateJsonFile "${configPath}07_VLESS_vision_reality_inbounds.json" --argjson clients "${clients}" "${realityUserConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # vless reality grpc
-        if echo "${currentInstallProtocolType}" | grep -q ",8,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 8 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 8 "${uuid}" "${email}")
-            fi
-            jqUpdateJsonFile "${configPath}08_VLESS_vision_gRPC_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-
-        # hysteria2
-        if echo ${currentInstallProtocolType} | grep -q ",6,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 6 "${uuid}" "${email}")
-                jqUpdateJsonFile "${configPath}06_hysteria2_inbounds.json" --argjson clients "${clients}" '.inbounds[0].settings.users = $clients' || { addUserFailed=true; break; }
-            elif [[ -n "${singBoxConfigPath}" ]]; then
-                clients=$(initSingBoxClients 6 "${uuid}" "${email}")
-                jqUpdateJsonFile "${singBoxConfigPath}06_hysteria2_inbounds.json" --argjson clients "${clients}" '.inbounds[0].users = $clients' || { addUserFailed=true; break; }
-            fi
-        fi
-
-        # tuic
-        if echo ${currentInstallProtocolType} | grep -q ",9,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 9 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 9 "${uuid}" "${email}")
-            fi
-
-            jqUpdateJsonFile "${singBoxConfigPath}09_tuic_inbounds.json" --argjson clients "${clients}" '.inbounds[0].users = $clients' || { addUserFailed=true; break; }
-        fi
-        # naive
-        if echo ${currentInstallProtocolType} | grep -q ",10,"; then
-            local clients=
-            clients=$(initSingBoxClients 10 "${uuid}" "${email}")
-            jqUpdateJsonFile "${singBoxConfigPath}10_naive_inbounds.json" --argjson clients "${clients}" '.inbounds[0].users = $clients' || { addUserFailed=true; break; }
-        fi
-        # VMess WS
-        if echo "${currentInstallProtocolType}" | grep -q ",11,"; then
-            local clients=
-            if [[ "${coreInstallType}" == "1" ]]; then
-                clients=$(initXrayClients 11 "${uuid}" "${email}")
-            elif [[ "${coreInstallType}" == "2" ]]; then
-                clients=$(initSingBoxClients 11 "${uuid}" "${email}")
-            fi
-
-            jqUpdateJsonFile "${configPath}11_VMess_HTTPUpgrade_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-        # anytls
-        if echo "${currentInstallProtocolType}" | grep -q ",13,"; then
-            local clients=
-            clients=$(initSingBoxClients 13 "${uuid}" "${email}")
-
-            jqUpdateJsonFile "${configPath}13_anytls_inbounds.json" --argjson clients "${clients}" "${userConfig} = \$clients" || { addUserFailed=true; break; }
-        fi
-    done
-    if [[ "${addUserFailed}" == "true" ]]; then
-        rollbackAddUserConfigs "${backupDir}"
-        echoContent red " ---> 用户配置写入失败，已自动回滚原有配置"
-        return 1
-    fi
-    if ! reloadCore transaction; then
-        rollbackAddUserConfigs "${backupDir}"
-        reloadCore >/dev/null 2>&1 || true
-        echoContent red " ---> 核心服务重载失败，已自动回滚原有用户配置"
-        return 1
-    fi
-    rm -rf "${backupDir}"
+    readInstallType
+    addManagedAccounts "$userNum" || return 1
     echoContent green " ---> 添加完成"
     readNginxSubscribe
     if [[ -n "${subscribePort}" ]]; then
@@ -9179,122 +8888,38 @@ addUser() {
 }
 # 移除用户
 removeUser() {
-
-    local delUserIndex=
-    local uuid=
-    local referenceConfig=
-    if [[ "${coreInstallType}" == "1" ]]; then
-        referenceConfig=$(getXrayAccountReferenceConfig) || {
-            echoContent red " ---> 未找到可管理的Xray用户配置"
-            return 1
-        }
-        jq -r -c '(.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users)[]?|(.email // .name)' "${referenceConfig}" | awk '{print NR""":"$0}'
-        read -r -p "请选择要删除的用户编号[仅支持单个删除]:" delUserIndex
-        if ! delUserIndex=$(jq -enr --arg index "${delUserIndex}" \
-            --argjson count "$(jq '(.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users) | length' "${referenceConfig}")" '
-              select($index | test("^[0-9]+$")) | ($index | tonumber) |
-              select(. >= 1 and . <= $count) | . - 1'); then
-            echoContent red " ---> 选择错误"
-            return 1
-        else
-            uuid=$(jq -r --argjson index "${delUserIndex}" '(.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users)[$index].id // (.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users)[$index].password // (.inbounds[0].settings.users // [])[ $index ].auth // empty' "${referenceConfig}")
-            [[ -n "${uuid}" ]] || {
-                echoContent red " ---> 无法读取所选用户的UUID"
-                return 1
-            }
-        fi
-        if ! deleteXrayUserByUUID "${uuid}"; then
-            echoContent red " ---> 删除用户失败，请检查上方错误信息"
-            return 1
-        fi
-        echoContent green " ---> 删除用户完成"
-        readNginxSubscribe
-        if [[ -n "${subscribePort}" ]]; then
-            subscribe false || echoContent red " ---> 用户已删除，但订阅刷新失败"
-        fi
-        manageAccount 1
-        return
-    elif [[ "${coreInstallType}" == "2" ]]; then
-        jq -r -c .inbounds[0].users[].name//.inbounds[0].users[].username ${configPath}${frontingType:-$frontingTypeReality}.json | awk '{print NR""":"$0}'
-        read -r -p "请选择要删除的用户编号[仅支持单个删除]:" delUserIndex
-        local singBoxReferenceConfig="${configPath}${frontingType:-$frontingTypeReality}.json"
-        if ! delUserIndex=$(jq -enr --arg index "${delUserIndex}" \
-            --argjson count "$(jq '.inbounds[0].users | length' "${singBoxReferenceConfig}")" '
-              select($index | test("^[0-9]+$")) | ($index | tonumber) |
-              select(. >= 1 and . <= $count) | . - 1'); then
-            echoContent red " ---> 选择错误"
-            return 1
-        fi
+    readInstallType
+    readInstallProtocolType
+    local referenceConfig delUserIndex users uuid
+    if [[ "$coreInstallType" == 1 ]]; then
+        referenceConfig=$(getXrayAccountReferenceConfig) || return 1
+        users=$(jq -ce '.inbounds[0].settings.clients // .inbounds[1].settings.clients // .inbounds[0].settings.users' "$referenceConfig") || return 1
+    elif [[ "$coreInstallType" == 2 ]]; then
+        local inbound=${frontingType:-$frontingTypeReality}
+        [[ -n "$inbound" && -n "$singBoxConfigPath" ]] || return 1
+        users=$(jq -ce '.inbounds[0].users' "${singBoxConfigPath}${inbound}.json") || return 1
+    else
+        return 1
     fi
-
-    if [[ -n "${delUserIndex}" && "${coreInstallType}" == 2 ]]; then
-        local userFile
-        for userFile in "${configPath}"*_inbounds.json; do
-            [[ -f "$userFile" ]] || continue
-            socks5OutboundCheckUserRemoval sing-box "$userFile" index "$delUserIndex" || return 1
-        done
+    jq -r 'to_entries[] | "\(.key+1):\(.value.email // .value.name // .value.username)"' <<<"$users"
+    read -r -p "请选择要删除的用户编号[仅支持单个删除] (留空取消):" delUserIndex
+    if [[ -z "$delUserIndex" ]]; then
+        return 0
     fi
-    if [[ -n "${delUserIndex}" ]]; then
-
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",0,"; then
-            jqUpdateJsonFile "${configPath}02_VLESS_TCP_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",1,"; then
-            jqUpdateJsonFile "${configPath}03_VLESS_WS_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",2,"; then
-            jqUpdateJsonFile "${configPath}04_trojan_gRPC_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",3,"; then
-            jqUpdateJsonFile "${configPath}05_VMess_WS_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",5,"; then
-            jqUpdateJsonFile "${configPath}06_VLESS_gRPC_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",4,"; then
-            jqUpdateJsonFile "${configPath}04_trojan_TCP_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if echo ${currentInstallProtocolType} | grep -q ",6,"; then
-            if [[ "${coreInstallType}" == "1" ]]; then
-                jqUpdateJsonFile "${configPath}06_hysteria2_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.users[$idx])' || return 1
-            else
-                jqUpdateJsonFile "${singBoxConfigPath}06_hysteria2_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].users[$idx])' || return 1
-            fi
-        fi
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",7,"; then
-            jqUpdateJsonFile "${configPath}07_VLESS_vision_reality_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[1].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",8,"; then
-            jqUpdateJsonFile "${configPath}08_VLESS_vision_gRPC_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].settings.clients[$idx]//.inbounds[0].users[$idx])' || return 1
-        fi
-
-        if echo ${currentInstallProtocolType} | grep -q ",9,"; then
-            jqUpdateJsonFile "${singBoxConfigPath}09_tuic_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].users[$idx])' || return 1
-        fi
-        if echo ${currentInstallProtocolType} | grep -q ",10,"; then
-            jqUpdateJsonFile "${singBoxConfigPath}10_naive_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].users[$idx])' || return 1
-        fi
-        # VMess HTTPUpgrade
-        if [[ "${coreInstallType}" != "1" ]] && echo ${currentInstallProtocolType} | grep -q ",11,"; then
-            jqUpdateJsonFile "${singBoxConfigPath}11_VMess_HTTPUpgrade_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].users[$idx])' || return 1
-        fi
-        # AnyTLS
-        if echo ${currentInstallProtocolType} | grep -q ",13,"; then
-            jqUpdateJsonFile "${singBoxConfigPath}13_anytls_inbounds.json" --argjson idx "${delUserIndex}" 'del(.inbounds[0].users[$idx])' || return 1
-        fi
-        if ! reloadCore transaction; then
-            echoContent red " ---> 用户已删除，但核心重载失败，请检查配置后手动重启"
-            return 1
-        fi
-        readNginxSubscribe
-        if [[ -n "${subscribePort}" ]]; then
-            subscribe false
-        fi
+    if ! uuid=$(jq -er --arg i "$delUserIndex" '
+        ($i | select(test("^[0-9]+$")) | tonumber) as $n |
+        select($n>=1 and $n<=length) | .[$n-1] | .id // .uuid // .auth // .password // empty' <<<"$users"); then
+        echoContent red " ---> 选择错误"
+        return 1
+    fi
+    if ! deleteManagedAccount "$uuid"; then
+        echoContent red " ---> 删除用户失败，请检查上方错误信息"
+        return 1
+    fi
+    echoContent green " ---> 删除用户完成"
+    readNginxSubscribe
+    if [[ -n "$subscribePort" ]]; then
+        subscribe false || return 1
     fi
     manageAccount 1
 }
@@ -9412,7 +9037,7 @@ EOF
 
 # 查看、检查日志
 checkLog() {
-    if [[ "${coreInstallType}" == "2" ]]; then
+    if [[ "${coreInstallType}" != "1" ]]; then
         echoContent red "\n ---> 此功能仅支持Xray-core内核"
         read -r -p "按回车键返回核心服务管理..." _
         coreVersionManageMenu 1
@@ -9426,7 +9051,7 @@ checkLog() {
     fi
     local realityLogShow=
     local logStatus=false
-    if grep -q "access" "${configPath}00_log.json" 2>/dev/null; then
+    if [[ -f "${configPath}00_log.json" ]] && grep -q "access" "${configPath}00_log.json" 2>/dev/null; then
         logStatus=true
     fi
 
@@ -9481,12 +9106,13 @@ EOF
 EOF
         fi
 
-        if [[ ${realityStatus} == "7" ]]; then
-            jqUpdateJsonFile "${configPath}07_VLESS_vision_reality_inbounds.json" --argjson show "${realityLogShow}" '.inbounds[1].streamSettings.realitySettings.show = $show' || return 1
-        fi
-        if [[ ${realityStatus} == "12" ]]; then
-            jqUpdateJsonFile "${configPath}12_VLESS_XHTTP_inbounds.json" --argjson show "${realityLogShow}" '.inbounds[0].streamSettings.realitySettings.show = $show' || return 1
-        fi
+        local file
+        for file in "${configPath}07_VLESS_vision_reality_inbounds.json" "${configPath}12_VLESS_XHTTP_inbounds.json"; do
+            [[ -f "$file" ]] || continue
+            socks5OutboundJsonWrite "$file" -e --argjson show "$realityLogShow" '
+                (.inbounds[] | select(.streamSettings.realitySettings? != null and .protocol != "dokodemo-door")
+                  | .streamSettings.realitySettings.show) = $show' || return 1
+        done
         reloadCore
         checkLog 1
         ;;
@@ -9609,7 +9235,7 @@ ipv6Routing() {
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
-            addSingBoxRouteRule "IPv6_out" "${domainList}" "IPv6_route"
+            addSingBoxRouteRule "IPv6_out" "${domainList}" "IPv6_route" || return 1
             addSingBoxOutbound 01_direct_outbound
             addSingBoxOutbound IPv6_out
             addSingBoxOutbound IPv4_out
@@ -9821,9 +9447,36 @@ EOF
     siteCertMenu
 }
 
+# 显示 sing-box 黑名单规则
+showSingBoxBlockedDomains() {
+    local routeFile blockedDomains=
+    [[ -n "${singBoxConfigPath}" ]] || return 0
+
+    blockedDomains=$(
+        for routeFile in \
+            "${singBoxConfigPath}block_domain_route.json" \
+            "${singBoxConfigPath}cn_block_route.json"; do
+            [[ -f "${routeFile}" ]] || continue
+            jq -r '
+                def valuesOf: if type=="array" then .[] else strings end;
+                .route.rules[]? |
+                ((.domain_regex, .domain_suffix, .domain) | valuesOf),
+                (.rule_set | valuesOf | "rule-set:" + .)
+            ' "${routeFile}" 2>/dev/null
+        done | sort -u
+    )
+    if [[ -n "${blockedDomains}" ]]; then
+        echoContent yellow " ---> sing-box 已设置的屏蔽规则:"
+        printf '%s\n' "${blockedDomains}"
+    else
+        echoContent yellow " ---> sing-box 未设置域名屏蔽规则"
+    fi
+}
+
 # 域名黑名单
 blacklist() {
-    if [[ -z "${configPath}" ]]; then
+    readInstallType
+    if [[ -z "${configPath}" && -z "${singBoxConfigPath}" ]]; then
         echoContent red " ---> 未安装，请使用脚本安装"
         read -r -p "按回车键返回站点与证书管理..." _
         siteCertMenu
@@ -9847,9 +9500,16 @@ blacklist() {
         siteCertMenu
         return 0
     elif [[ "${blacklistStatus}" == "1" ]]; then
-        if [[ -f "${configPath}09_routing.json" ]]; then
+        local hasPrinted=false
+        if [[ "${coreInstallType}" == "1" && -f "${configPath}09_routing.json" ]]; then
             jq -r -c '.routing.rules[] | select(.outboundTag=="blackhole_out" and ((.ruleTag // "") | startswith("agent_guard_") | not) and (((.inboundTag // []) | any(test("^dokodemo-in"))) | not)) | .domain // empty' "${configPath}09_routing.json" | jq -r
-        else
+            hasPrinted=true
+        fi
+        if [[ -n "${singBoxConfigPath}" ]]; then
+            showSingBoxBlockedDomains
+            hasPrinted=true
+        fi
+        if [[ "${hasPrinted}" == false ]]; then
             echoContent yellow " ---> 暂无黑名单规则"
         fi
         read -r -p "按回车键返回黑名单管理..." _
@@ -9864,74 +9524,74 @@ blacklist() {
         echoContent yellow "4.如果域名在预定义域名列表中存在则使用 geosite:xx，如果不存在则默认使用输入的域名"
         echoContent yellow "5.添加规则为增量配置，不会删除之前设置的内容\n"
         read -r -p "请按照上面示例录入域名 (留空取消):" domainList
-        if [[ -z "${domainList}" ]]; then
+        if [[ -z "${domainList//[[:space:],]/}" ]]; then
             blacklist 1
             return 0
         fi
         if [[ "${coreInstallType}" == "1" ]]; then
-            addXrayRouting blackhole_out outboundTag "${domainList}"
-            addXrayOutbound blackhole_out
+            addXrayRouting blackhole_out outboundTag "${domainList}" || return 1
+            addXrayOutbound blackhole_out || return 1
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
-            addSingBoxRouteRule "block_domain_outbound" "${domainList}" "block_domain_route"
-            addSingBoxOutbound "block_domain_outbound"
-            addSingBoxOutbound "01_direct_outbound"
+            addSingBoxRouteRule "block_domain_outbound" "${domainList}" "block_domain_route" || return 1
+            migrateSingBoxBlocks || return 1
+            addSingBoxOutbound "01_direct_outbound" || return 1
         fi
+        reloadCore rules || return 1
         echoContent green " ---> 添加完毕"
 
     elif [[ "${blacklistStatus}" == "3" ]]; then
         local allowDomainList="googleplay.com,play.google.com,play.googleapis.com,play-lh.googleusercontent.com,play-games.googleusercontent.com,play-fe.googleapis.com,dl.google.com,apple.com,apple-pki,apple-tvplus,apple-update,itunes,icloud,beats,bing.com,microsoft.com,gstatic,xn--ngstr-lra8j.com,googleapis.com,googleapis.cn"
 
         if [[ "${coreInstallType}" == "1" ]]; then
-            unInstallRouting blackhole_out outboundTag
-            unInstallRouting blackhole_ip_out outboundTag
+            unInstallRouting blackhole_out outboundTag || return 1
+            unInstallRouting blackhole_ip_out outboundTag || return 1
 
-            addXrayRouting blackhole_out outboundTag "cn"
-            addXrayIPRouting blackhole_ip_out outboundTag "cn"
-            addXrayRouting allow_domain_direct_outbound outboundTag "${allowDomainList}" "top"
+            addXrayRouting blackhole_out outboundTag "cn" || return 1
+            addXrayIPRouting blackhole_ip_out outboundTag "cn" || return 1
+            addXrayRouting allow_domain_direct_outbound outboundTag "${allowDomainList}" "top" || return 1
 
-            addXrayOutbound blackhole_out
-            addXrayOutbound blackhole_ip_out
-            addXrayOutbound allow_domain_direct_outbound
+            addXrayOutbound blackhole_out || return 1
+            addXrayOutbound blackhole_ip_out || return 1
+            addXrayOutbound allow_domain_direct_outbound || return 1
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
 
-            addSingBoxRouteRule "cn_block_outbound" "cn" "cn_block_route"
-            addSingBoxGeoIPRouteRule "block_ip_outbound" "cn" "cn_block_ip_route"
-            addSingBoxRouteRule "01_direct_outbound" "${allowDomainList}" "00_allow_domain_route"
+            addSingBoxRouteRule "cn_block_outbound" "cn" "cn_block_route" || return 1
+            addSingBoxGeoIPRouteRule "block_ip_outbound" "cn" "cn_block_ip_route" || return 1
+            addSingBoxRouteRule "01_direct_outbound" "${allowDomainList}" "00_allow_domain_route" || return 1
 
-            addSingBoxOutbound "cn_block_outbound"
-            addSingBoxOutbound "block_ip_outbound"
-            addSingBoxOutbound "01_direct_outbound"
+            migrateSingBoxBlocks || return 1
+            addSingBoxOutbound "01_direct_outbound" || return 1
         fi
 
+        reloadCore rules || return 1
         echoContent green " ---> 屏蔽大陆域名+IP完毕"
 
     elif [[ "${blacklistStatus}" == "4" ]]; then
         if [[ "${coreInstallType}" == "1" ]]; then
-            unInstallRouting blackhole_out outboundTag
-            unInstallRouting blackhole_ip_out outboundTag
-            unInstallRouting allow_domain_direct_outbound outboundTag
+            unInstallRouting blackhole_out outboundTag || return 1
+            unInstallRouting blackhole_ip_out outboundTag || return 1
+            unInstallRouting allow_domain_direct_outbound outboundTag || return 1
 
-            removeXrayOutbound blackhole_ip_out
-            removeXrayOutbound allow_domain_direct_outbound
+            removeXrayOutbound blackhole_ip_out || return 1
+            removeXrayOutbound allow_domain_direct_outbound || return 1
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
-            removeSingBoxConfig "cn_block_route"
-            removeSingBoxConfig "cn_block_outbound"
-            removeSingBoxConfig "cn_block_ip_route"
-            removeSingBoxConfig "block_ip_route"
-            removeSingBoxConfig "block_ip_outbound"
+            removeSingBoxConfig "cn_block_route" || return 1
+            removeSingBoxConfig "cn_block_ip_route" || return 1
+            removeSingBoxConfig "block_ip_route" || return 1
 
-            removeSingBoxConfig "cn_01_google_play_route"
-            removeSingBoxConfig "00_allow_domain_route"
+            removeSingBoxConfig "cn_01_google_play_route" || return 1
+            removeSingBoxConfig "00_allow_domain_route" || return 1
 
-            removeSingBoxConfig "block_domain_route"
-            removeSingBoxConfig "block_domain_outbound"
+            removeSingBoxConfig "block_domain_route" || return 1
+            migrateSingBoxBlocks || return 1
         fi
+        reloadCore || return 1
         echoContent green " ---> 域名黑名单/白名单删除完毕"
     elif [[ "${blacklistStatus}" == "5" ]]; then
         echoContent red "=============================================================="
@@ -9944,14 +9604,15 @@ blacklist() {
         fi
 
         if [[ "${coreInstallType}" == "1" ]]; then
-            addXrayIPRouting blackhole_ip_out outboundTag "${ipList}"
-            addXrayOutbound blackhole_ip_out
+            addXrayIPRouting blackhole_ip_out outboundTag "${ipList}" || return 1
+            addXrayOutbound blackhole_ip_out || return 1
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
-            addSingBoxIPRouteRule "block_ip_outbound" "${ipList}" "block_ip_route"
-            addSingBoxOutbound "block_ip_outbound"
+            addSingBoxIPRouteRule "block_ip_outbound" "${ipList}" "block_ip_route" || return 1
+            migrateSingBoxBlocks || return 1
         fi
+        reloadCore rules || return 1
         echoContent green " ---> 添加IP完毕"
     elif [[ "${blacklistStatus}" == "6" ]]; then
         echoContent red "=============================================================="
@@ -9964,21 +9625,21 @@ blacklist() {
         fi
 
         if [[ "${coreInstallType}" == "1" ]]; then
-            addXrayRouting allow_domain_direct_outbound outboundTag "${allowDomainList}" "top"
-            addXrayOutbound allow_domain_direct_outbound
+            addXrayRouting allow_domain_direct_outbound outboundTag "${allowDomainList}" "top" || return 1
+            addXrayOutbound allow_domain_direct_outbound || return 1
         fi
 
         if [[ -n "${singBoxConfigPath}" ]]; then
-            addSingBoxRouteRule "01_direct_outbound" "${allowDomainList}" "00_allow_domain_route"
-            addSingBoxOutbound "01_direct_outbound"
+            addSingBoxRouteRule "01_direct_outbound" "${allowDomainList}" "00_allow_domain_route" || return 1
+            addSingBoxOutbound "01_direct_outbound" || return 1
         fi
+        reloadCore rules || return 1
         echoContent green " ---> 添加域名白名单完毕"
     else
         echoContent red " ---> 选择错误，请输入 0-6"
         blacklist 1
         return 0
     fi
-    reloadCore
     read -r -p "按回车键返回黑名单管理..." _
     blacklist 1
 }
@@ -10088,6 +9749,10 @@ getDLCMatchedRuleValue() {
     local normalizedInput=
     normalizedInput=$(echo "${inputRule}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
+    if [[ "$normalizedInput" == cn ]]; then
+        echo geosite:cn
+        return
+    fi
     if isDomainFormat "${normalizedInput}"; then
         local escapedDomain=
         escapedDomain=$(escapeDLCRegexPattern "${normalizedInput}")
@@ -10183,6 +9848,8 @@ EOF
 
 # 添加routing配置
 addXrayRouting() {
+    [[ "$coreInstallType" == 1 && -n "$xrayConfigPath" ]] || return 1
+    local configPath=$xrayConfigPath
 
     local tag=$1    # warp-socks
     local type=$2   # outboundTag/inboundTag
@@ -10251,6 +9918,8 @@ EOF
 # 添加 Xray IP 屏蔽路由规则
 # 支持 geoip:cn 与自定义 IPv4/IPv6/CIDR
 addXrayIPRouting() {
+    [[ "$coreInstallType" == 1 && -n "$xrayConfigPath" ]] || return 1
+    local configPath=$xrayConfigPath
 
     local tag=$1
     local type=$2
@@ -10310,7 +9979,7 @@ addSingBoxIPRouteRule() {
 
     local historyIPs=
     if [[ -f "${singBoxConfigPath}${routingName}.json" ]]; then
-        historyIPs=$(jq -r '.route.rules[0].ip_cidr[]?' "${singBoxConfigPath}${routingName}.json" | paste -sd ',')
+        historyIPs=$(jq -r '.route.rules[0].ip_cidr[]?' "${singBoxConfigPath}${routingName}.json" | paste -sd ',' -)
     fi
 
     if [[ -n "${historyIPs}" ]]; then
@@ -10318,22 +9987,17 @@ addSingBoxIPRouteRule() {
     fi
 
     local ipCIDR=[]
-    ipCIDR=$(echo "${ipList}" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sort -n | uniq | jq -R . | jq -s .)
+    ipCIDR=$(echo "${ipList}" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sort -u | jq -R . | jq -s .)
+    [[ "$outboundTag" == block_ip_outbound && -n "$singBoxConfigPath" ]] || return 1
 
-    local ruleActionBlock=""
-    if echo "${outboundTag}" | grep -q "block"; then
-        ruleActionBlock="\"action\": \"reject\""
-    else
-        ruleActionBlock="\"action\": \"route\", \"outbound\": \"${outboundTag}\""
-    fi
-
+    jq -e 'length>0' <<<"$ipCIDR" >/dev/null || return 1
     cat <<EOF >"${singBoxConfigPath}${routingName}.json"
 {
   "route": {
     "rules": [
       {
         "ip_cidr": ${ipCIDR},
-        ${ruleActionBlock}
+        "action": "reject"
       }
     ]
   }
@@ -10347,13 +10011,7 @@ addSingBoxGeoIPRouteRule() {
     local outboundTag=$1
     local geoipCode=$2
     local routingName=$3
-
-    local ruleActionBlock=""
-    if echo "${outboundTag}" | grep -q "block"; then
-        ruleActionBlock="\"action\": \"reject\""
-    else
-        ruleActionBlock="\"action\": \"route\", \"outbound\": \"${outboundTag}\""
-    fi
+    [[ "$outboundTag" == block_ip_outbound && -n "$singBoxConfigPath" ]] || return 1
 
     cat <<EOF >"${singBoxConfigPath}${routingName}.json"
 {
@@ -10363,7 +10021,7 @@ addSingBoxGeoIPRouteRule() {
         "rule_set": [
           "geoip_${geoipCode}_${routingName}"
         ],
-        ${ruleActionBlock}
+        "action": "reject"
       }
     ],
     "rule_set": [
@@ -10381,6 +10039,8 @@ EOF
 }
 # 根据tag卸载Routing
 unInstallRouting() {
+    [[ "$coreInstallType" == 1 && -n "$xrayConfigPath" ]] || return 1
+    local configPath=$xrayConfigPath
     local tag=$1
     local type=$2
     local protocol=$3
@@ -10716,7 +10376,7 @@ addWireGuardRoute() {
         removeSingBoxConfig "00_0_warp_${type}_global_route"
 
         # rule
-        addSingBoxRouteRule "wireguard_endpoints_${type}" "${domainList}" "wireguard_endpoints_${type}_route" "${writeMode}"
+        addSingBoxRouteRule "wireguard_endpoints_${type}" "${domainList}" "wireguard_endpoints_${type}_route" "${writeMode}" || return 1
         # addSingBoxOutbound "wireguard_out_${type}" "wireguard_out"
         if [[ -n "${domainList}" ]]; then
             addSingBoxOutbound "01_direct_outbound"
@@ -11978,43 +11638,64 @@ socks5OutboundPaths() {
 
 # Scan active fragments, regardless of user-chosen filenames. Diagnostics never enter TSV output.
 socks5InboundTagList() (
-    local core=$1 dir file rows
+    local core=$1 mode=${2:-} dir file rows row
     socks5OutboundPaths
     case "$core" in sing-box) dir=$s5SB ;; xray) dir=$s5XR ;; *) return 1 ;; esac
     [[ -d "$dir" ]] || return 0
     for file in "$dir"/*.json; do
         [[ -f "$file" && "$file" != "$dir/config.json" ]] || continue
-        if rows=$(jq -er --arg core "$core" '
+        if ! rows=$(jq -rs --arg core "$core" '
+            if length != 1 then error("invalid fragment") else .[0] end |
             if .inbounds == null then empty
             elif (.inbounds|type) != "array" then error("invalid inbounds")
-            else .inbounds[] | select((.tag|type)=="string" and (.tag|length)>0) |
-              [$core,(.type // .protocol // "unknown"),.tag,
-               ((.listen // "")|tostring),((.listen_port // .port // "")|tostring)] | @tsv end' "$file" 2>/dev/null); then
-            printf '%s\n' "$rows"
-        else
-            # jq -e also returns 4 for a fragment with no inbounds.
-            if ! jq -e '(.inbounds == null) or ((.inbounds|type)=="array")' "$file" >/dev/null 2>&1; then
-                socks5OutboundText "跳过无效配置：$file" "Skipping invalid config: $file" >&2
-            fi
-            [[ -z "$rows" ]] || printf '%s\n' "$rows"
+            else .inbounds[] |
+              select($core != "xray" or (.tag != "dokodemo-in-VLESSReality" and .tag != "dokodemo-in-VLESSXHTTPTLS")) |
+              (.type // .protocol // "unknown") as $protocol |
+              if (.tag | type=="string" and length>0) then
+                [$core,$protocol,.tag,((.listen // "")|tostring),((.listen_port // .port // "")|tostring)]
+              else ["untagged",$protocol] end | @tsv end' "$file" 2>/dev/null); then
+            socks5OutboundText "跳过无效配置：$file" "Skipping invalid config: $file" >&2
+            continue
         fi
+        while IFS= read -r row; do
+            if [[ "$row" == untagged$'\t'* ]]; then
+                if [[ "$mode" == select ]]; then
+                    socks5OutboundText "$core 入站缺少 Tag：${row#*$'\t'}（${file##*/}）" \
+                        "$core inbound missing tag: ${row#*$'\t'} (${file##*/})" >&2
+                fi
+            elif [[ -n "$row" ]]; then
+                printf '%s\n' "$row"
+            fi
+        done <<<"$rows"
     done | LC_ALL=C sort -u
 )
 
 socks5OutboundCores() {
+    local mode=${1:-select} core dir rows
     socks5OutboundPaths
-    [[ ! -x "$s5SBin" || ! -d "$s5SB" ]] || printf '%s\n' sing-box
-    [[ ! -x "$s5XBin" || ! -d "$s5XR" ]] || printf '%s\n' xray
+    for core in sing-box xray; do
+        case "$core" in
+        sing-box) [[ -x "$s5SBin" ]] || continue; dir=$s5SB ;;
+        xray) [[ -x "$s5XBin" ]] || continue; dir=$s5XR ;;
+        esac
+        # Existing managed files still need updates and removal after the last inbound is gone.
+        if [[ "$mode" == stage && ( -f "$dir/zz_socks5_outbounds_tail.json" || -f "$dir/zz_socks5_routes.json" ) ]]; then
+            printf '%s\n' "$core"
+            continue
+        fi
+        rows=$(socks5InboundTagList "$core" "$mode") || return 1
+        [[ -z "$rows" ]] || printf '%s\n' "$core"
+    done
     return 0
 }
 
 socks5OutboundChooseCore() {
     local cores choice
-    cores=$(socks5OutboundCores)
+    cores=$(socks5OutboundCores) || return 1
     case "$cores" in
     sing-box | xray) socks5SelectedCore=$cores ;;
     '')
-        socks5OutboundText '请先安装核心和入站协议' 'Install a core and inbound first'
+        socks5OutboundText '未检测到可用入站，请先安装入站协议或检查上述配置' 'No usable inbounds. Install an inbound or check the configuration above.' >&2
         return 1
         ;;
     *)
@@ -12278,6 +11959,55 @@ socks5OutboundOrder() {
 }
 
 # Reorder after sing-box merge, so fragment filename order cannot shadow selected inbounds.
+# Use the managed fragments to identify rules after merge, including flattened singleton lists.
+orderSingBoxBlacklist() {
+    local config=$1 dir=$2 name
+    local -a blocks=() globals=()
+    for name in block_domain_route cn_block_route block_ip_route cn_block_ip_route; do
+        [[ ! -f "$dir/$name.json" ]] || blocks+=("$dir/$name.json")
+    done
+    [[ ${#blocks[@]} -gt 0 || -f "$dir/00_allow_domain_route.json" ]] || return 0
+    for name in 00_0_ipv6_global_route 00_0_warp_IPv4_global_route 00_0_warp_IPv6_global_route; do
+        [[ ! -f "$dir/$name.json" ]] || globals+=("$dir/$name.json")
+    done
+    local allow=/dev/null guard=false
+    [[ ! -f "$dir/00_allow_domain_route.json" ]] || allow="$dir/00_allow_domain_route.json"
+    [[ ! -f "$dir/00_socks5_guard.json" ]] || guard=true
+    local deny='[]' globalRules='[]'
+    if [[ ${#blocks[@]} -gt 0 ]]; then
+        deny=$(jq -cs '[.[].route.rules[]?]' "${blocks[@]}") || return 1
+    fi
+    if [[ ${#globals[@]} -gt 0 ]]; then
+        globalRules=$(jq -cs '[.[].route.rules[]?]' "${globals[@]}") || return 1
+    fi
+    socks5OutboundJsonWrite "$config" -e --slurpfile allow "$allow" --argjson deny "$deny" --argjson globalRules "$globalRules" --argjson guard "$guard" '
+      def canonical:
+        (if .domain_regex==[] then del(.domain_regex) else . end) |
+        (if .rule_set==[] then del(.rule_set) else . end) | walk(
+        if type=="array" and length==1 then .[0]
+        elif type=="object" and has("outbound") and .action=="route" then del(.action)
+        else . end);
+      def member($set): canonical as $r | ($set | index($r))!=null;
+      ([$allow[].route.rules[]?] | map(canonical)) as $a |
+      ($deny | map(canonical)) as $b |
+      ($globalRules | map(canonical)) as $g |
+      def source_guard: $guard and .action=="reject" and .type=="logical" and .mode=="and"
+        and ((.rules[0].inbound | if type=="array" then . else [.] end)==["socks5_inbound"])
+        and (.rules[1].source_ip_cidr!=null and .rules[1].invert==true);
+      .route.rules |= (
+        [ .[] | select(source_guard) ] +
+        [ .[] | select(.action=="sniff" and .inbound==null) ] +
+        [ .[] | select(member($g)) ] +
+        [ .[] | select(member($a)) |
+          if $guard then
+            {type:"logical",mode:"and",rules:[{inbound:["socks5_inbound"],invert:true},del(.action,.outbound)],
+             action:"route",outbound:.outbound}
+          else . end ] +
+        [ .[] | select(member($b)) ] +
+        [ .[] | select((.action=="sniff" and .inbound==null or source_guard or member($g+$a+$b)) | not) ]
+      )'
+}
+
 socks5OutboundNormalizeSingBox() {
     local config=$1 compiled=$2 work=$3 guard=${4:-$s5SB/00_socks5_guard.json} original prefix
     original="$work/sb-original-rules.json"
@@ -12328,7 +12058,8 @@ socks5OutboundNormalizeSingBox() {
         else . end
       else . end |
       if .route.rule_set!=null then .route.rule_set|=unique_by(.tag) else . end' \
-        "$config" >"$config.tmp" && mv -f "$config.tmp" "$config"
+        "$config" >"$config.tmp" && mv -f "$config.tmp" "$config" || return 1
+    orderSingBoxBlacklist "$config" "${guard%/*}"
 }
 
 # Validate manifest references, scope, tag existence and complete shadowing before publishing.
@@ -12637,13 +12368,15 @@ socks5OutboundTransaction() (
         socks5OutboundLoad "$work/state" || return 1
     fi
     cp -p "$work/state/"*.json "$work/before/" 2>/dev/null || true
-    if [[ -x "$s5SBin" && -d "$s5SB" ]]; then
+    local stageCores
+    stageCores=$(socks5OutboundCores stage) || return 1
+    if [[ "$stageCores" == *sing-box* ]]; then
         mkdir "$work/sb" "$work/sb-before" || return 1
         cp -p "$s5SB/"*.json "$work/sb/" || return 1
         cp -p "$s5SB/"*.json "$work/sb-before/" || return 1
         cores+=(sing-box)
     fi
-    if [[ -x "$s5XBin" && -d "$s5XR" && "$xrLocked" == true ]]; then
+    if [[ "$stageCores" == *xray* && "$xrLocked" == true ]]; then
         mkdir "$work/xr" "$work/xr-before" || return 1
         cp -p "$s5XR/"*.json "$work/xr/" || return 1
         cp -p "$s5XR/"*.json "$work/xr-before/" || return 1
@@ -13128,7 +12861,7 @@ socks5OutboundChooseTags() {
     tags=$(jq -Rn '[inputs|select(length>0)|split("\t")|{protocol:.[1],tag:.[2]}]|unique_by(.tag)' <<<"$rows") || return 1
     count=$(jq 'length' <<<"$tags") || return 1
     if ((count == 0)); then
-        echoContent yellow "$(socks5OutboundText '未发现可用入站 Tag' 'No inbound tags found')" >&2
+        echoContent yellow "$(socks5OutboundText "$core 未发现可用入站 Tag，请检查入站配置" "No usable inbound tags for $core. Check the inbound configuration.")" >&2
         return 1
     fi
     # Callers capture stdout as JSON. Keep all display output on stderr.
@@ -13183,9 +12916,11 @@ socks5OutboundParseNode() {
 }
 
 socks5OutboundInputNode() {
-    echo
     local id=$1 name server port user pass='' node connection core tags users
     local defaults='[]' userDefaults='[]' old temp routes route=null selected status editing=false
+    socks5OutboundChooseCore || return 1
+    core=$socks5SelectedCore
+    echo >&2
     socks5OutboundRead name '落地机名称:' 'Node name:' || return 1
     while true; do
         socks5OutboundRead server '地址（IPv4/IPv6/域名，或粘贴入站的单行 JSON）:' 'Address (IPv4/IPv6/domain, or paste inbound single-line JSON):' || return 1
@@ -13211,8 +12946,6 @@ socks5OutboundInputNode() {
     done
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || return 1
     port=$((10#$port))
-    socks5OutboundChooseCore || return 1
-    core=$socks5SelectedCore
     if [[ -n "$id" ]]; then
         socks5OutboundPaths
         temp=$(mktemp -d) || return 1
@@ -13513,7 +13246,10 @@ socks5OutboundPrepareSingBoxMerged() (
     local config=$1 work=$2 candidate=${3:-} modern routes
     socks5OutboundPaths
     candidate=${candidate:-$s5SB}
-    [[ -f "$s5State/outbounds.json" && -f "$s5State/routes.json" ]] || return 0
+    if [[ ! -f "$s5State/outbounds.json" || ! -f "$s5State/routes.json" ]]; then
+        orderSingBoxBlacklist "$config" "$candidate"
+        return $?
+    fi
     routes=$(socks5OutboundReadRoutes "$s5State/routes.json") || return 1
     socks5OutboundCheckUsers "$routes" sing-box "$candidate" || return 1
     modern=$(socks5OutboundModern) || return 1
@@ -13627,16 +13363,22 @@ removeSocks5Routing() {
 initSingBoxRules() {
     local domainRules=[]
     local ruleSet=[]
-    while read -r line; do
+    local line
+    while IFS= read -r line; do
         local normalizedLine=
         normalizedLine=$(echo "${line}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [[ -n "$normalizedLine" ]] || continue
         if isDomainFormat "${normalizedLine}"; then
             local escapedDomain=
             escapedDomain=${normalizedLine//./\\.}
             domainRules=$(echo "${domainRules}" | jq -r --arg reg ".*${escapedDomain}.*" '. += [$reg]')
         else
             local matchedRuleName
-            matchedRuleName=$(getDLCGeositeName "${normalizedLine}" "/etc/v2ray-agent/sing-box")
+            if [[ "$normalizedLine" == cn ]]; then
+                matchedRuleName=cn
+            else
+                matchedRuleName=$(getDLCGeositeName "${normalizedLine}" "/etc/v2ray-agent/sing-box")
+            fi
 
             if [[ -n "${matchedRuleName}" ]]; then
                 ruleSet=$(echo "${ruleSet}" | jq -r ". += [{\"tag\":\"${matchedRuleName}_$2\",\"type\":\"remote\",\"format\":\"binary\",\"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-${matchedRuleName}.srs\",\"http_client\":\"rule_set_http\"}]")
@@ -13644,7 +13386,7 @@ initSingBoxRules() {
                 domainRules=$(echo "${domainRules}" | jq -r --arg reg "^([a-zA-Z0-9_-]+\\.)*${normalizedLine//./\\.}" '. += [$reg]')
             fi
         fi
-    done < <(echo "$1" | tr ',' '\n' | grep -v '^$' | sort -n | uniq | paste -sd ',' | tr ',' '\n')
+    done < <(echo "$1" | tr ',' '\n' | grep -v '^$' | sort -u)
     echo "{ \"domainRules\":${domainRules},\"ruleSet\":${ruleSet}}"
 }
 
@@ -13773,7 +13515,7 @@ reloadCore() {
         if [[ "${1:-}" == rules || "${1:-}" == xray-rules ]]; then routingMode=rules; fi
         xrayRoutingApply "$routingMode" true || return 1
     fi
-    if echo "${currentInstallProtocolType}" | grep -q ",20," || [[ "${coreInstallType}" == "2" || -n "${singBoxConfigPath}" ]]; then
+    if [[ -n "$singBoxConfigPath" ]]; then
         handleSingBox stop "${1:-}" || return 1
         handleSingBox start "${1:-}" || return 1
     fi
@@ -14571,6 +14313,7 @@ cronFunction() {
         renewalTLS
         exit 0
     elif [[ "${cronName}" == "UpdateGeo" ]]; then
+        [[ "$coreInstallType" == 1 ]] || exit 0
         if ! updateGeoSite >>/etc/v2ray-agent/crontab_updateGeoSite.log 2>&1; then
             echoContent red " ---> geo更新失败:$(date "+%F %H:%M:%S")" >>/etc/v2ray-agent/crontab_updateGeoSite.log
             exit 1
@@ -16822,7 +16565,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr17        快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr18        快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
