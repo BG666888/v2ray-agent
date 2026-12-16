@@ -11313,6 +11313,19 @@ xrayRoutingCompile() (
         jq -e 'type=="object"' "$file" >/dev/null || return 1
         case "${file##*/}" in
         09_routing.json | zz_socks5_routes.json) ;;
+        07_VLESS_vision_reality_inbounds.json | 14_VLESS_XHTTP_TLS_inbounds.json)
+            if ! jq -e '.routing==null' "$file" >/dev/null; then
+                if jq -e '
+                  .routing | type=="object" and
+                    ((keys - ["domainStrategy","domainMatcher","type","rules"]) | length) == 0 and
+                    (.rules | type=="array") and
+                    all(.rules[]; (.inboundTag | type=="array" and length > 0 and all(.[]; test("^dokodemo-in"))))' "$file" >/dev/null; then
+                    socks5OutboundJsonWrite "$file" 'del(.routing)' || return 1
+                else
+                    xrayRoutingError "$file: custom routing conflict"; return 1
+                fi
+            fi
+            ;;
         *)
             jq -e '.routing==null' "$file" >/dev/null || { xrayRoutingError "$file: custom routing conflict"; return 1; }
             ;;
@@ -12236,8 +12249,11 @@ socks5OutboundStage() {
         jq -s '[.[]|.outbounds[]?|select(.type=="block" or .protocol=="blackhole")|.tag]' \
             "$dir/"*.json >"$work/guard-tags.json" || return 1
         socks5OutboundJsonWrite "$compiled" --slurpfile tags "$work/guard-tags.json" '.guard_tags=$tags[0]' || return 1
+        local -a legacyInputs=()
+        [[ ! -f "$state/outbounds.json" ]] || legacyInputs+=("$state/outbounds.json")
+        [[ ! -f "$work/before/outbounds.json" ]] || legacyInputs+=("$work/before/outbounds.json")
         # Only remove legacy files once they have been imported.
-        if jq -es --arg core "$core" 'any(.[].nodes[]; .legacy==true and .core_tags[$core]=="socks5_outbound")' "$state/outbounds.json" "$work/before/outbounds.json" >/dev/null; then
+        if [[ ${#legacyInputs[@]} -gt 0 ]] && jq -es --arg core "$core" 'any(.[].nodes[]; .legacy==true and .core_tags[$core]=="socks5_outbound")' "${legacyInputs[@]}" >/dev/null; then
             rm -f "$dir/socks5_outbound.json"
             if [[ "$core" == sing-box ]]; then
                 rm -f "$dir/socks5_01_outbound_route.json"
