@@ -33,7 +33,7 @@ vasma
 - **节点健康自检面板（菜单 `6`）**
   - 一键输出 5 维体检报告：核心进程与 RSS 内存、BBR 拥塞控制与 IPv4/IPv6 出站、协议端口实际监听核验（`ss`/`lsof`）、TLS 证书期限与 Reality 伪装域名实时 `TLSv1.3 + ALPN h2` 握手探活（含耗时与 CDN 特征提示）、云安全组放行端口清单。
 - **开箱即用的现代化订阅（菜单 `2`）**
-  - **Clash / Mihomo**：节点直接内嵌，采用 `MetaCubeX` 官方 `.mrs` 二进制规则集（11 策略组 / 21 规则集，含全量去广告、AI/Telegram/YouTube/Google/TikTok/流媒体/Apple（默认直连可切换）、国内外直连与长尾域名 IP 兜底，内置防 DNS 泄露）。
+  - **Clash / Mihomo**：节点直接内嵌，采用 `MetaCubeX` 官方 `.mrs` 二进制规则集（11 策略组 / 21 规则集，含轻量去广告防误杀、全量海外 AI/Telegram/YouTube/Google/TikTok/流媒体/Apple（默认直连可切换）、Microsoft@cn、国内外直连与长尾域名 IP 兜底，内置防 DNS 泄露）。
   - **sing-box**：采用现代化 `.srs` 二进制规则集，与 Clash 策略组同步对齐；内置 **0 DNS 泄露隐私防护**（`Fake-IP` + 海外 DoH 兜底 + 严格分流隔离）。
   - 采用高对比度终端订阅卡片输出，信息清晰利落。
 - **协议与端口集中管理（菜单 `3`）**

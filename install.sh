@@ -14392,12 +14392,14 @@ dns:
   nameserver:
     - https://1.1.1.1/dns-query#默认代理
     - https://8.8.8.8/dns-query#默认代理
-  # 仅明确属于中国大陆与局域网的域名才使用国内 DoH 解析（GlobalDomain 优先于 ChinaDomain，防止 cn 规则集误收海外域名）
+  # 局域网与私有域名走本地系统 DNS，不发送至公网 DoH；GlobalDomain 优先于 ChinaDomain，防止 cn 规则集误收海外域名
   nameserver-policy:
+    "rule-set:PrivateDomain":
+      - system://
     '+.cn':
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
-    "rule-set:PrivateDomain,AppleCN":
+    "rule-set:AppleCN,MicrosoftCN":
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
     "rule-set:GlobalDomain":
@@ -14500,22 +14502,15 @@ rule-providers:
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads.mrs
     path: ./ruleset/adblock.mrs
-  OpenAI:
+  AI:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.mrs
-    path: ./ruleset/openai.mrs
-  ClaudeAI:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/anthropic.mrs
-    path: ./ruleset/claudeai.mrs
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ai-!cn.mrs
+    path: ./ruleset/ai.mrs
   Telegram:
     type: http
     behavior: domain
@@ -14607,6 +14602,13 @@ rule-providers:
     interval: 86400
     url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs
     path: ./ruleset/apple.mrs
+  MicrosoftCN:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft@cn.mrs
+    path: ./ruleset/microsoft_cn.mrs
   GlobalDomain:
     type: http
     behavior: domain
@@ -14642,8 +14644,7 @@ rules:
   - RULE-SET,AdBlock,AdBlock
 
   # 4. 常用海外服务与专项分流
-  - RULE-SET,OpenAI,AI
-  - RULE-SET,ClaudeAI,AI
+  - RULE-SET,AI,AI
   - RULE-SET,Telegram,Telegram
   - RULE-SET,TelegramIP,Telegram,no-resolve
   - RULE-SET,YouTube,YouTube
@@ -14656,16 +14657,17 @@ rules:
   - RULE-SET,Spotify,流媒体
   - RULE-SET,HBO,流媒体
   - RULE-SET,Apple,Apple
+  - RULE-SET,MicrosoftCN,直连
 
   # 5. 大陆与海外基础分流（先拦截 .cn 后缀，再让 GlobalDomain 优先于 ChinaDomain，避免 cn 规则集误收 browserleaks 等海外域名导致直连）
   - DOMAIN-SUFFIX,cn,直连
   - RULE-SET,GlobalDomain,默认代理
   - RULE-SET,ChinaDomain,直连
 
-  # 7. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露，且避免重复加载 GEOIP MMDB）
+  # 6. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露，且避免重复加载 GEOIP MMDB）
   - RULE-SET,ChinaIP,直连
 
-  # 8. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
+  # 7. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
   - MATCH,默认代理
 EOF
 

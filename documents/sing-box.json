@@ -66,8 +66,15 @@
       {
         "action": "route",
         "rule_set": [
-          "geosite-private",
-          "geosite-apple-cn"
+          "geosite-private"
+        ],
+        "server": "local"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "geosite-apple-cn",
+          "geosite-microsoft@cn"
         ],
         "server": "dns_direct"
       },
@@ -216,24 +223,17 @@
     "default_domain_resolver": "local",
     "rule_set": [
       {
-        "tag": "geosite-category-ads-all",
+        "tag": "geosite-category-ads",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ads-all.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ads.srs",
         "update_interval": "1d"
       },
       {
-        "tag": "geosite-openai",
+        "tag": "geosite-category-ai-!cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/openai.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-anthropic",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/anthropic.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ai-!cn.srs",
         "update_interval": "1d"
       },
       {
@@ -328,6 +328,13 @@
         "update_interval": "1d"
       },
       {
+        "tag": "geosite-microsoft@cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft@cn.srs",
+        "update_interval": "1d"
+      },
+      {
         "tag": "geosite-geolocation-!cn",
         "type": "remote",
         "format": "binary",
@@ -390,7 +397,7 @@
         "rules": [
           {
             "rule_set": [
-              "geosite-category-ads-all"
+              "geosite-category-ads"
             ]
           },
           {
@@ -428,8 +435,7 @@
       },
       {
         "rule_set": [
-          "geosite-openai",
-          "geosite-anthropic"
+          "geosite-category-ai-!cn"
         ],
         "outbound": "AI"
       },
@@ -471,6 +477,12 @@
           "geosite-apple"
         ],
         "outbound": "Apple"
+      },
+      {
+        "rule_set": [
+          "geosite-microsoft@cn"
+        ],
+        "outbound": "直连"
       },
       {
         "rule_set": [
