@@ -9259,14 +9259,13 @@ ipv6Routing() {
                     cat <<EOF >"${configPath}09_routing.json"
 {
   "routing": {
-    "type": "field",
     "rules": []
   }
 }
 EOF
                 fi
                 jqUpdateJsonFile "${configPath}09_routing.json" '
-                  .routing.type = (.routing.type // "field") |
+                  del(.routing.type) |
                   .routing.rules = (
                     [{"type":"field","network":"tcp,udp","outboundTag":"IPv6_out"}] +
                     [ (.routing.rules // [])[] | select(((.domain == null) and (.ip == null) and (.inboundTag == null) and (.protocol == null) and (.port == null) and (.source == null) and (.user == null) and (.attrs == null)) | not) ]
@@ -9780,7 +9779,6 @@ ensureXrayBaseRoutingRules() {
         cat <<EOF >"${routingFile}"
 {
   "routing": {
-    "type": "field",
     "rules": []
   }
 }
@@ -9833,7 +9831,7 @@ EOF
     fi
 
     jqUpdateJsonFile "${routingFile}" --argjson guards "${guardRules}" --arg catchall "${catchallTag}" --argjson isGlobal "${isGlobalOverride}" '
-      .routing.type = (.routing.type // "field") |
+      del(.routing.type) |
       .routing.rules = (
         $guards +
         (if $isGlobal then [{"type":"field","network":"tcp,udp","outboundTag":$catchall}] else [] end) +
@@ -9868,7 +9866,6 @@ addXrayRouting() {
         cat <<EOF >${configPath}09_routing.json
 {
     "routing":{
-        "type": "field",
         "rules": [
             {
                 "type": "field",
@@ -9935,7 +9932,6 @@ addXrayIPRouting() {
         cat <<EOF >${configPath}09_routing.json
 {
     "routing":{
-        "type": "field",
         "rules": []
     }
 }
@@ -10534,14 +10530,13 @@ warpRoutingReg() {
                     cat <<EOF >"${configPath}09_routing.json"
 {
   "routing": {
-    "type": "field",
     "rules": []
   }
 }
 EOF
                 fi
                 jqUpdateJsonFile "${configPath}09_routing.json" --arg wgTag "wireguard_out_${type}" '
-                  .routing.type = (.routing.type // "field") |
+                  del(.routing.type) |
                   .routing.rules = (
                     [{"type":"field","network":"tcp,udp","outboundTag":$wgTag}] +
                     [ (.routing.rules // [])[] | select(((.domain == null) and (.ip == null) and (.inboundTag == null) and (.protocol == null) and (.port == null) and (.source == null) and (.user == null) and (.attrs == null)) | not) ]
@@ -11398,10 +11393,10 @@ xrayRoutingCompile() (
     }
     # Reserve only our named rules (and upgrade any legacy dokodemo-in guards); do not classify arbitrary blackholes as entrance guards.
     jq --argjson guard "$guard" '
-      .routing.type=(.routing.type // "field") |
+      del(.routing.type) |
       .routing.rules=($guard+[(.routing.rules // [])[]|
         select(((.ruleTag // ""|startswith("agent_guard_"))|not) and
-               (((.inboundTag // [])|any(test("^dokodemo-in-VLESS(Reality|XHTTPTLS)$")))|not))])' \
+               (((.inboundTag // [])|any(test("^dokodemo-in")))|not))])' \
         "$dir/09_routing.json" >"$scratch/source.json" || return 1
     jq -cS . "$scratch/source.json" >"$scratch/new-canonical" || return 1
     jq -cS . "$dir/09_routing.json" >"$scratch/old-canonical" || return 1
@@ -11448,8 +11443,16 @@ xrayRoutingCompile() (
     }
     "$xrBin" run -test -confdir "$dir" >"$scratch/check.log" 2>&1 || { cat "$scratch/check.log" >&2; return 1; }
     "$xrBin" run -dump -confdir "$dir" >"$scratch/merged.json" 2>/dev/null || return 1
-    jq -e --slurpfile expected "$dir/zz_socks5_routes.json" '.routing==$expected[0].routing' \
-        "$scratch/merged.json" >/dev/null || { xrayRoutingError 'final routing was overridden'; return 1; }
+    if ! jq -e --slurpfile expected "$dir/zz_socks5_routes.json" '.routing==$expected[0].routing' \
+        "$scratch/merged.json" >/dev/null; then
+        printf 'expected routing meta: %s (rules=%s)\n' \
+            "$(jq -c '.routing | del(.rules)' "$dir/zz_socks5_routes.json" 2>/dev/null)" \
+            "$(jq '.routing.rules | length' "$dir/zz_socks5_routes.json" 2>/dev/null)" >&2
+        printf 'dumped routing meta:   %s (rules=%s)\n' \
+            "$(jq -c '.routing | del(.rules)' "$scratch/merged.json" 2>/dev/null)" \
+            "$(jq '.routing.rules | length' "$scratch/merged.json" 2>/dev/null)" >&2
+        xrayRoutingError 'final routing was overridden'; return 1
+    fi
 )
 
 xrayRoutingLock() {
