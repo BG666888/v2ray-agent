@@ -1,7 +1,7 @@
 # v2ray-agent (修改版)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Version: v3.6.2-pr1](https://img.shields.io/badge/Version-v3.6.2--pr1-green.svg)](https://github.com/BG666888/v2ray-agent)
+[![Version: v3.6.2-pr2](https://img.shields.io/badge/Version-v3.6.2--pr2-green.svg)](https://github.com/BG666888/v2ray-agent)
 
 基于 Bash 的 **Xray-core / sing-box** 多协议一体化管理脚本（基于 `mack-a/v2ray-agent` 进行深度重构、特性增强与交互净化）。
 
@@ -33,8 +33,8 @@ vasma
 - **节点健康自检面板（菜单 `6`）**
   - 一键输出 5 维体检报告：核心进程与 RSS 内存、BBR 拥塞控制与 IPv4/IPv6 出站、协议端口实际监听核验（`ss`/`lsof`）、TLS 证书期限与 Reality 伪装域名实时 `TLSv1.3 + ALPN h2` 握手探活（含耗时与 CDN 特征提示）、云安全组放行端口清单。
 - **开箱即用的现代化订阅（菜单 `2`）**
-  - **Clash / Mihomo**：节点直接内嵌，采用 `MetaCubeX` 官方 `.mrs` 二进制规则集（精简 7 策略组 / 10 规则集，含全量去广告、YouTube/Google/TikTok、国内外直连与长尾域名 IP 兜底，内置防 DNS 泄露）。
-  - **sing-box**：采用现代化 `.srs` 二进制规则集，与 Clash 策略组同步精简对齐；内置 **0 DNS 泄露隐私防护**（`Fake-IP` + 海外 DoH 兜底 + 严格分流隔离）。
+  - **Clash / Mihomo**：节点直接内嵌，采用 `MetaCubeX` 官方 `.mrs` 二进制规则集（11 策略组 / 21 规则集，含全量去广告、AI/Telegram/YouTube/Google/TikTok/流媒体/Apple（默认直连可切换）、国内外直连与长尾域名 IP 兜底，内置防 DNS 泄露）。
+  - **sing-box**：采用现代化 `.srs` 二进制规则集，与 Clash 策略组同步对齐；内置 **0 DNS 泄露隐私防护**（`Fake-IP` + 海外 DoH 兜底 + 严格分流隔离）。
   - 采用高对比度终端订阅卡片输出，信息清晰利落。
 - **协议与端口集中管理（菜单 `3`）**
   - 收纳全协议端口修改（自动查重占、联动防火墙与 Port Hopping 迁移并刷新订阅）、**Reality 管理**（保留公私钥一键切换 `www.samsung.com` / `aws.amazon.com` 等优选 SNI）、**Hysteria2 管理**（支持随时调整期望带宽 / 一键切换 `0` 限速纯 BBR 模式及端口跳跃）、**TUIC 协议管理**。
@@ -49,7 +49,7 @@ vasma
 
 ```text
 ╭──────────────────────────────────────────────────────────────╮
-│  v2ray-agent (修改版) - v3.6.2-pr1          快捷命令: vasma  │
+│  v2ray-agent (修改版) - v3.6.2-pr2          快捷命令: vasma  │
 ╰──────────────────────────────────────────────────────────────╯
   运行核心 : Xray + sing-box [双核运行中]  |  Nginx: 运行中  |  证书: 剩余 85 天(有效)
   已装协议 : Reality+Vision(443) | Hysteria2(UDP:443) | VLESS+Vision(8443)

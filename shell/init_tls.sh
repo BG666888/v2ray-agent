@@ -51,7 +51,7 @@ checkSystem(){
     fi
     if [[ -z ${release} ]]
     then
-        echoContent red "本脚本不支持此系统，请将下方日志反馈给开发者"
+        echoColor red "本脚本不支持此系统，请将下方日志反馈给开发者"
         cat /etc/issue
         cat /proc/version
         exit 0;
@@ -154,7 +154,6 @@ installTLS(){
         sed -i "s/${domain}/X655Y0M9UM9/g" /etc/nginx/nginx.conf
     fi
 
-    touch /etc/nginx/conf.d/6GFV1ES52V2.conf
     echo "server {listen 80;server_name ${domain};root /usr/share/nginx/html;location ~ /.well-known {allow all;}location /test {return 200 '5NX2O9XQKP';}}" > /etc/nginx/conf.d/5NX2O9XQKP.conf
     local nginxStatus=1
     if isNginxRunning
@@ -188,7 +187,7 @@ installTLS(){
         restoreNginxState
         return 1
     fi
-    if ! sudo ~/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-384 >/dev/null; then
+    if ! ~/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-384 >/dev/null; then
         echoColor red "证书申请失败，请检查acme日志\n"
         restoreNginxState
         return 1

@@ -16,7 +16,7 @@ An installation and management script for Xray-core and sing-box.
 *   **Multi-core Support:** Supports Xray-core and sing-box, either separately or in combination.
 *   **Multi-protocol Support:** Supports VLESS (TLS, Reality, XHTTP), VMess, Trojan, Hysteria2, Tuic, NaiveProxy, AnyTLS, and standalone SOCKS5 inbound.
 *   **TLS and Reality:** TLS protocols can use acme.sh for automatic certificate issuance and renewal; Reality supports deployment without a domain.
-*   **Easy Management:** Provides menus for users, ports, configurations, core versions, logs, and certificates, with QR codes and client node output.
+*   **Easy Management:** Provides menus for users, ports, configurations, core versions, logs, and certificates, with client node output.
 *   **Subscription Support:** Generates and manages subscription links, including remote subscription configuration.
 *   **Traffic Routing:** Provides WARP/WireGuard (IPv4/IPv6), IPv6, SOCKS5, DNS, VMess+WS, and SNI reverse-proxy routing.
 *   **Network Policy Management:** Supports Hysteria2 port hopping, domain blacklists, and BT/P2P download restrictions.
@@ -31,7 +31,7 @@ An installation and management script for Xray-core and sing-box.
 ### Installation
 
 ```
-wget -P /root -N --no-check-certificate "https://raw.githubusercontent.com/mack-a/v2ray-agent/master/install.sh" && chmod 700 /root/install.sh && /root/install.sh
+wget --no-cache -O /root/install.sh "https://raw.githubusercontent.com/BG666888/v2ray-agent/master/install.sh" && chmod 700 /root/install.sh && /root/install.sh
 ```
 
 ### Usage
@@ -58,7 +58,7 @@ vasma
 
 *   **Telegram:** [Channel](https://t.me/v2rayAgentChannel) | [Group](https://t.me/technologyshare)
 *   **Website:** [Official](https://www.v2ray-agent.com/) | [Backup](https://www.592083.xyz/)
-*   **Feedback:** [Submit an issue](https://github.com/mack-a/v2ray-agent/issues)
+*   **Feedback:** [Submit an issue](https://github.com/BG666888/v2ray-agent/issues)
 *   **X:** [Link](https://x.com/v2rayagent)
 
 ## Donation

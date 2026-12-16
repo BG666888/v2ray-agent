@@ -67,7 +67,8 @@
         "action": "route",
         "rule_set": [
           "geosite-private",
-          "geosite-cn"
+          "geosite-cn",
+          "geosite-apple-cn"
         ],
         "server": "dns_direct"
       },
@@ -124,6 +125,24 @@
     },
     {
       "type": "selector",
+      "tag": "AI",
+      "outbounds": [
+        "默认代理",
+        "手动切换"
+      ],
+      "default": "默认代理"
+    },
+    {
+      "type": "selector",
+      "tag": "Telegram",
+      "outbounds": [
+        "默认代理",
+        "手动切换"
+      ],
+      "default": "默认代理"
+    },
+    {
+      "type": "selector",
       "tag": "YouTube",
       "outbounds": [
         "默认代理",
@@ -154,6 +173,26 @@
     },
     {
       "type": "selector",
+      "tag": "流媒体",
+      "outbounds": [
+        "默认代理",
+        "手动切换",
+        "direct"
+      ],
+      "default": "默认代理"
+    },
+    {
+      "type": "selector",
+      "tag": "Apple",
+      "outbounds": [
+        "direct",
+        "默认代理",
+        "手动切换"
+      ],
+      "default": "direct"
+    },
+    {
+      "type": "selector",
       "tag": "直连",
       "outbounds": [
         "direct",
@@ -175,6 +214,34 @@
         "type": "remote",
         "format": "binary",
         "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ads-all.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-openai",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/openai.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-anthropic",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/anthropic.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-telegram",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geoip-telegram",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/telegram.srs",
         "update_interval": "1d"
       },
       {
@@ -203,6 +270,55 @@
         "type": "remote",
         "format": "binary",
         "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/tiktok.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-netflix",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/netflix.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geoip-netflix",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/netflix.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-disney",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/disney.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-spotify",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/spotify.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-hbo",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/hbo.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-apple-cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple-cn.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tag": "geosite-apple",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple.srs",
         "update_interval": "1d"
       },
       {
@@ -276,17 +392,46 @@
           },
           {
             "domain_keyword": [
-              "stun",
               "httpdns"
             ]
           },
           {
             "protocol": "stun"
+          },
+          {
+            "network": [
+              "udp"
+            ],
+            "port": [
+              3478,
+              5349
+            ]
+          },
+          {
+            "network": [
+              "udp"
+            ],
+            "port_range": [
+              "19302:19309"
+            ]
           }
         ],
         "action": "reject",
         "method": "default",
         "no_drop": false
+      },
+      {
+        "rule_set": [
+          "geosite-openai",
+          "geosite-anthropic"
+        ],
+        "outbound": "AI"
+      },
+      {
+        "rule_set": [
+          "geosite-telegram"
+        ],
+        "outbound": "Telegram"
       },
       {
         "rule_set": [
@@ -296,8 +441,7 @@
       },
       {
         "rule_set": [
-          "geosite-google",
-          "geoip-google"
+          "geosite-google"
         ],
         "outbound": "Google"
       },
@@ -306,6 +450,21 @@
           "geosite-tiktok"
         ],
         "outbound": "TikTok"
+      },
+      {
+        "rule_set": [
+          "geosite-netflix",
+          "geosite-disney",
+          "geosite-spotify",
+          "geosite-hbo"
+        ],
+        "outbound": "流媒体"
+      },
+      {
+        "rule_set": [
+          "geosite-apple"
+        ],
+        "outbound": "Apple"
       },
       {
         "rule_set": [
@@ -325,6 +484,29 @@
           "geosite-geolocation-!cn"
         ],
         "outbound": "默认代理"
+      },
+      {
+        "action": "resolve",
+        "server": "dns_proxy",
+        "strategy": "prefer_ipv4"
+      },
+      {
+        "rule_set": [
+          "geoip-telegram"
+        ],
+        "outbound": "Telegram"
+      },
+      {
+        "rule_set": [
+          "geoip-google"
+        ],
+        "outbound": "Google"
+      },
+      {
+        "rule_set": [
+          "geoip-netflix"
+        ],
+        "outbound": "流媒体"
       },
       {
         "rule_set": [

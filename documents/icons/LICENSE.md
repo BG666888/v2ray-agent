@@ -1,6 +1,6 @@
 # Icons Attribution
 
-The SVG icons in this directory (`Proxy.svg`, `Static.svg`, `YouTube.svg`, `Google.svg`, `TikTok.svg`, `AdBlock.svg`, `China.svg`) are sourced from [`AIsouler/MyClash`](https://github.com/AIsouler/MyClash) under the MIT License:
+The SVG icons in this directory (`Proxy.svg`, `Static.svg`, `OpenAI.svg`, `Telegram.svg`, `YouTube.svg`, `Google.svg`, `TikTok.svg`, `Netflix.svg`, `Apple.svg`, `AdBlock.svg`, `China.svg`) are sourced from [`AIsouler/MyClash`](https://github.com/AIsouler/MyClash) under the MIT License:
 
 ```text
 MIT License

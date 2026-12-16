@@ -1850,13 +1850,6 @@ mkdirTools() {
 
     mkdir -p /usr/share/nginx/html/
 }
-# 检测root
-checkRoot() {
-    if [ "$(id -u)" -ne 0 ]; then
-        #        sudoCMD="sudo"
-        echo "检测到非 Root 用户，将使用 sudo 执行命令..."
-    fi
-}
 # 安装工具包
 installTools() {
     echoContent skyBlue "\n进度  $1/${totalProgress} : 安装工具"
@@ -2008,25 +2001,6 @@ installTools() {
         fi
     fi
 
-    #    if ! command -v semanage >/dev/null 2>&1 && [[ "${release}" == "centos" ]]; then
-    #        if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" == "Enforcing" ]; then
-    #            if [[ "${centosVersion}" == "7" ]]; then
-    #                policyCoreUtils="policycoreutils-python"
-    #            elif [[ "${centosVersion}" == "8" || "${centosVersion}" == "9" || "${centosVersion}" == "10" ]]; then
-    #                policyCoreUtils="policycoreutils-python-utils"
-    #            fi
-    #            echoContent green " ---> 安装semanage"
-    #
-    #            if [[ -n "${policyCoreUtils}" ]]; then
-    #                ${installType} bash-completion >/dev/null 2>&1
-    #                ${installType} ${policyCoreUtils} >/dev/null 2>&1
-    #            fi
-    #            if [[ -n $(which semanage) ]]; then
-    #                semanage port -a -t http_port_t -p tcp 31300
-    #            fi
-    #        fi
-    #    fi
-
     if [[ "${selectCustomInstallType}" == "7" ]]; then
         echoContent green " ---> 检测到无需依赖证书的服务，跳过安装"
     else
@@ -2113,50 +2087,6 @@ EOF
         return 1
     fi
     bootStartup nginx || return 1
-}
-
-# 安装warp
-installWarp() {
-    if [[ "${cpuVendor}" == "arm" ]]; then
-        echoContent red " ---> 官方WARP客户端不支持ARM架构"
-        exit 0
-    fi
-
-    ${installType} gnupg2 -y >/dev/null 2>&1
-    if [[ "${release}" == "debian" ]]; then
-        curl -s https://pkg.cloudflareclient.com/pubkey.gpg | sudo apt-key add - >/dev/null 2>&1
-        echo "deb http://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null 2>&1
-        sudo apt update >/dev/null 2>&1
-
-    elif [[ "${release}" == "ubuntu" ]]; then
-        curl -s https://pkg.cloudflareclient.com/pubkey.gpg | sudo apt-key add - >/dev/null 2>&1
-        echo "deb http://pkg.cloudflareclient.com/ focal main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null 2>&1
-        sudo apt update >/dev/null 2>&1
-
-    elif [[ "${release}" == "centos" ]]; then
-        ${installType} yum-utils >/dev/null 2>&1
-        sudo rpm -ivh "http://pkg.cloudflareclient.com/cloudflare-release-el${centosVersion}.rpm" >/dev/null 2>&1
-    fi
-
-    echoContent green " ---> 安装WARP"
-    ${installType} cloudflare-warp >/dev/null 2>&1
-    if [[ -z $(which warp-cli) ]]; then
-        echoContent red " ---> 安装WARP失败"
-        exit 0
-    fi
-    systemctl enable warp-svc
-    warp-cli --accept-tos register
-    warp-cli --accept-tos set-mode proxy
-    warp-cli --accept-tos set-proxy-port 31303
-    warp-cli --accept-tos connect
-    warp-cli --accept-tos enable-always-on
-
-    local warpStatus=
-    warpStatus=$(curl -s --socks5 127.0.0.1:31303 https://www.cloudflare.com/cdn-cgi/trace | grep "warp" | cut -d "=" -f 2)
-
-    if [[ "${warpStatus}" == "on" ]]; then
-        echoContent green " ---> WARP启动成功"
-    fi
 }
 
 # 通过dns检查域名的IP
@@ -3711,37 +3641,6 @@ EOF
     fi
 }
 
-# 操作Hysteria
-handleHysteria() {
-    # shellcheck disable=SC2010
-    if find /bin /usr/bin | grep -q systemctl && ls /etc/systemd/system/ | grep -q hysteria.service; then
-        if [[ -z $(pgrep -f "hysteria/hysteria") ]] && [[ "$1" == "start" ]]; then
-            systemctl start hysteria.service
-        elif [[ -n $(pgrep -f "hysteria/hysteria") ]] && [[ "$1" == "stop" ]]; then
-            systemctl stop hysteria.service
-        fi
-    fi
-    sleep 0.8
-
-    if [[ "$1" == "start" ]]; then
-        if [[ -n $(pgrep -f "hysteria/hysteria") ]]; then
-            echoContent green " ---> Hysteria启动成功"
-        else
-            echoContent red "Hysteria启动失败"
-            echoContent red "请手动执行【/etc/v2ray-agent/hysteria/hysteria --log-level debug -c /etc/v2ray-agent/hysteria/conf/config.json server】，查看错误日志"
-            exit 0
-        fi
-    elif [[ "$1" == "stop" ]]; then
-        if [[ -z $(pgrep -f "hysteria/hysteria") ]]; then
-            echoContent green " ---> Hysteria关闭成功"
-        else
-            echoContent red "Hysteria关闭失败"
-            echoContent red "请手动执行【ps -ef|grep -v grep|grep hysteria|awk '{print \$2}'|xargs kill -9】"
-            exit 0
-        fi
-    fi
-}
-
 # 操作sing-box
 handleSingBox() {
     if [[ -f "/etc/systemd/system/sing-box.service" ]]; then
@@ -4737,25 +4636,6 @@ initTuicProtocol() {
     fi
 }
 
-# 初始化tuic配置
-#initTuicConfig() {
-#    echoContent skyBlue "\n进度 $1/${totalProgress} : 初始化Tuic配置"
-#
-#    initTuicPort
-#    initTuicProtocol
-#    cat <<EOF >/etc/v2ray-agent/tuic/conf/config.json
-#{
-#    "server": "[::]:${tuicPort}",
-#    "users": $(initXrayClients 9),
-#    "certificate": "/etc/v2ray-agent/tls/${currentHost}.crt",
-#    "private_key": "/etc/v2ray-agent/tls/${currentHost}.key",
-#    "congestion_control":"${tuicAlgorithm}",
-#    "alpn": ["h3"],
-#    "log_level": "warn"
-#}
-#EOF
-#}
-
 # 添加sing-box路由规则
 addSingBoxRouteRule() {
     local outboundTag=$1
@@ -5159,40 +5039,6 @@ addSingBoxWireGuardEndpoints() {
 EOF
 }
 
-# 初始化 sing-box Hysteria2 配置
-initSingBoxHysteria2Config() {
-    echoContent skyBlue "\n进度 $1/${totalProgress} : 初始化Hysteria2配置"
-
-    initHysteriaPort
-    initHysteria2Network
-
-    cat <<EOF >/etc/v2ray-agent/sing-box/conf/config/hysteria2.json
-{
-    "inbounds": [
-        {
-            "type": "hysteria2",
-            "tag": "hysteria2",
-            "listen": "::",
-            "listen_port": ${hysteriaPort},
-            "users": $(initSingBoxClients 6),
-            "up_mbps":${hysteria2ClientDownloadSpeed},
-            "down_mbps":${hysteria2ClientUploadSpeed},
-            "tls": {
-                "enabled": true,
-                "server_name":"${currentHost}",
-                "alpn": [
-                    "h3"
-                ],
-                "certificate_path": "/etc/v2ray-agent/tls/${currentHost}.crt",
-                "key_path": "/etc/v2ray-agent/tls/${currentHost}.key"
-            }
-        }
-    ]
-}
-EOF
-    syncSingBoxHysteria2InboundBandwidth "/etc/v2ray-agent/sing-box/conf/config/hysteria2.json" "${hysteria2ClientDownloadSpeed}" "${hysteria2ClientUploadSpeed}" no_test || return 1
-}
-
 # sing-box Tuic安装
 singBoxTuicInstall() {
     if ! echo "${currentInstallProtocolType}" | grep -qE ",0,|,1,|,2,|,3,|,4,|,5,|,6,|,9,|,10,|,13,|,14,"; then
@@ -5203,22 +5049,6 @@ singBoxTuicInstall() {
     totalProgress=5
     installSingBox 1 || return 1
     selectCustomInstallType=",9,"
-    initSingBoxConfig custom 2 true || return 1
-    installSingBoxService 3 || return 1
-    reloadCore
-    showAccounts 4
-}
-
-# sing-box hy2安装
-singBoxHysteria2Install() {
-    if ! echo "${currentInstallProtocolType}" | grep -qE ",0,|,1,|,2,|,3,|,4,|,5,|,6,|,9,|,10,|,13,|,14,"; then
-        echoContent red "\n ---> 由于需要依赖证书，如安装Hysteria2，请先安装带有TLS标识协议"
-        return 1
-    fi
-
-    totalProgress=5
-    installSingBox 1 || return 1
-    selectCustomInstallType=",6,"
     initSingBoxConfig custom 2 true || return 1
     installSingBoxService 3 || return 1
     reloadCore
@@ -5326,67 +5156,6 @@ singBoxMergeConfig() (
     rm -rf "${tmpDir}"
     return "${result}"
 )
-
-# 初始化Xray Trojan XTLS 配置文件
-#initXrayFrontingConfig() {
-#    echoContent red " ---> Trojan暂不支持 xtls-rprx-vision"
-#    if [[ -z "${configPath}" ]]; then
-#        echoContent red " ---> 未安装，请使用脚本安装"
-#        menu
-#        exit 0
-#    fi
-#    if [[ "${coreInstallType}" != "1" ]]; then
-#        echoContent red " ---> 未安装可用类型"
-#    fi
-#    local xtlsType=
-#    if echo ${currentInstallProtocolType} | grep -q trojan; then
-#        xtlsType=VLESS
-#    else
-#        xtlsType=Trojan
-#    fi
-#
-#    echoContent skyBlue "\n功能 1/${totalProgress} : 前置切换为${xtlsType}"
-#    echoContent red "\n=============================================================="
-#    echoContent yellow "# 注意事项\n"
-#    echoContent yellow "会将前置替换为${xtlsType}"
-#    echoContent yellow "如果前置是Trojan，查看账号时则会出现两个Trojan协议的节点，有一个不可用xtls"
-#    echoContent yellow "再次执行可切换至上一次的前置\n"
-#
-#    echoContent yellow "1.切换至${xtlsType}"
-#    echoContent red "=============================================================="
-#    read -r -p "请选择:" selectType
-#    if [[ "${selectType}" == "1" ]]; then
-#
-#        if [[ "${xtlsType}" == "Trojan" ]]; then
-#
-#            local VLESSConfig
-#            VLESSConfig=$(cat ${configPath}${frontingType}.json)
-#            VLESSConfig=${VLESSConfig//"id"/"password"}
-#            VLESSConfig=${VLESSConfig//VLESSTCP/TrojanTCPXTLS}
-#            VLESSConfig=${VLESSConfig//VLESS/Trojan}
-#            VLESSConfig=${VLESSConfig//"vless"/"trojan"}
-#            VLESSConfig=${VLESSConfig//"id"/"password"}
-#
-#            echo "${VLESSConfig}" | jq . >${configPath}02_trojan_TCP_inbounds.json
-#            rm ${configPath}${frontingType}.json
-#        elif [[ "${xtlsType}" == "VLESS" ]]; then
-#
-#            local VLESSConfig
-#            VLESSConfig=$(cat ${configPath}02_trojan_TCP_inbounds.json)
-#            VLESSConfig=${VLESSConfig//"password"/"id"}
-#            VLESSConfig=${VLESSConfig//TrojanTCPXTLS/VLESSTCP}
-#            VLESSConfig=${VLESSConfig//Trojan/VLESS}
-#            VLESSConfig=${VLESSConfig//"trojan"/"vless"}
-#            VLESSConfig=${VLESSConfig//"password"/"id"}
-#
-#            echo "${VLESSConfig}" | jq . >${configPath}02_VLESS_TCP_inbounds.json
-#            rm ${configPath}02_trojan_TCP_inbounds.json
-#        fi
-#        reloadCore
-#    fi
-#
-#    exit 0
-#}
 
 # 初始化sing-box端口
 initSingBoxPort() {
@@ -5716,33 +5485,6 @@ EOF
     elif [[ -z "$3" ]]; then
         rm /etc/v2ray-agent/xray/conf/05_VMess_WS_inbounds.json >/dev/null 2>&1
     fi
-    # VLESS_gRPC
-    #    if echo "${selectCustomInstallType}" | grep -q ",5," || [[ "$1" == "all" ]]; then
-    #        cat <<EOF >/etc/v2ray-agent/xray/conf/06_VLESS_gRPC_inbounds.json
-    #{
-    #    "inbounds":[
-    #        {
-    #            "port": 31301,
-    #            "listen": "127.0.0.1",
-    #            "protocol": "vless",
-    #            "tag":"VLESSGRPC",
-    #            "settings": {
-    #                "clients": $(initXrayClients 5),
-    #                "decryption": "none"
-    #            },
-    #            "streamSettings": {
-    #                "network": "grpc",
-    #                "grpcSettings": {
-    #                    "serviceName": "${customPath}grpc"
-    #                }
-    #            }
-    #        }
-    #    ]
-    #}
-    #EOF
-    #    elif [[ -z "$3" ]]; then
-    #        rm /etc/v2ray-agent/xray/conf/06_VLESS_gRPC_inbounds.json >/dev/null 2>&1
-    #    fi
 
     # VLESS Vision
     if echo "${selectCustomInstallType}" | grep -q ",0," || [[ "$1" == "all" ]]; then
@@ -5859,32 +5601,6 @@ EOF
   ]
 }
 EOF
-        #        cat <<EOF >/etc/v2ray-agent/xray/conf/08_VLESS_vision_gRPC_inbounds.json
-        #{
-        #  "inbounds": [
-        #    {
-        #      "port": 31305,
-        #      "listen": "127.0.0.1",
-        #      "protocol": "vless",
-        #      "tag": "VLESSRealityGRPC",
-        #      "settings": {
-        #        "clients": $(initXrayClients 8),
-        #        "decryption": "none"
-        #      },
-        #      "streamSettings": {
-        #            "network": "grpc",
-        #            "grpcSettings": {
-        #                "serviceName": "grpc",
-        #                "multiMode": true
-        #            },
-        #            "sockopt": {
-        #                "acceptProxyProtocol": true
-        #            }
-        #      }
-        #    }
-        #  ]
-        #}
-        #EOF
 
     elif [[ -z "$3" ]]; then
         rm /etc/v2ray-agent/xray/conf/07_VLESS_vision_reality_inbounds.json >/dev/null 2>&1
@@ -5927,22 +5643,6 @@ initXrayRoutingRules() {
 EOF
 }
 
-# 初始化TCP Brutal
-initTCPBrutal() {
-    echoContent skyBlue "\n进度 $2/${totalProgress} : 初始化TCP_Brutal配置"
-    read -r -p "是否使用TCP_Brutal？[y/n]:" tcpBrutalStatus
-    if [[ "${tcpBrutalStatus}" == "y" ]]; then
-        read -r -p "请输入本地带宽峰值的下行速度（默认：100，单位：Mbps）:" tcpBrutalClientDownloadSpeed
-        if [[ -z "${tcpBrutalClientDownloadSpeed}" ]]; then
-            tcpBrutalClientDownloadSpeed=100
-        fi
-
-        read -r -p "请输入本地带宽峰值的上行速度（默认：50，单位：Mbps）:" tcpBrutalClientUploadSpeed
-        if [[ -z "${tcpBrutalClientUploadSpeed}" ]]; then
-            tcpBrutalClientUploadSpeed=50
-        fi
-    fi
-}
 # 初始化sing-box配置文件
 initSingBoxConfig() {
     echoContent skyBlue "\n进度 $2/${totalProgress} : 初始化sing-box配置"
@@ -6707,7 +6407,7 @@ EOF
     elif [[ "${type}" == "trojan" ]]; then
         # URLEncode
         echoContent yellow " ---> Trojan(TLS)"
-        echoContent green "    trojan://${id}@${currentHost}:${port}?peer=${currentHost}&fp=chrome&sni=${currentHost}&alpn=http/1.1#${currentHost}_Trojan\n"
+        echoContent green "    trojan://${id}@${currentHost}:${port}?peer=${currentHost}&fp=chrome&sni=${currentHost}&alpn=http/1.1#${encodedEmail}_Trojan\n"
 
         cat <<EOF >>"${outputRoot}/default/${user}" || return 1
 trojan://${id}@${currentHost}:${port}?peer=${currentHost}&fp=chrome&sni=${currentHost}&alpn=http/1.1#${encodedEmail}_Trojan
@@ -6959,7 +6659,7 @@ EOF
         echoContent yellow " ---> 通用vmess(VMess+HTTPUpgrade+TLS)链接"
         echoContent green "    vmess://${qrCodeBase64Default}\n"
         cat <<EOF >>"${outputRoot}/default/${user}" || return 1
-   vmess://${qrCodeBase64Default}
+vmess://${qrCodeBase64Default}
 EOF
         cat <<EOF >>"${outputRoot}/clashMeta/${user}" || return 1
   - name: "${email}"
@@ -6975,10 +6675,10 @@ EOF
     servername: ${currentHost}
     network: ws
     ws-opts:
-     path: ${path}
-     headers:
-       Host: ${currentHost}
-     v2ray-http-upgrade: true
+      path: ${path}
+      headers:
+        Host: ${currentHost}
+      v2ray-http-upgrade: true
 EOF
         singBoxSubscribeLocalConfig=$(jq -r --arg email "${email}" --arg add "${add}" --argjson port "${port}" --arg id "${id}" --arg host "${currentHost}" --arg path "${path}" \
             '. += [{"tag":$email,"type":"vmess","server":$add,"server_port":$port,"uuid":$id,"security":"auto","alter_id":0,"tls":{"enabled":true,"server_name":$host,"utls":{"enabled":true,"fingerprint":"chrome"}},"packet_encoding":"packetaddr","transport":{"type":"httpupgrade","path":$path}}]' \
@@ -8716,6 +8416,10 @@ manageCDN() {
         6)
             echo >/etc/v2ray-agent/cdn
             echoContent green " ---> 移除成功"
+            readNginxSubscribe
+            if [[ -n "${subscribePort}" && -s "/etc/v2ray-agent/subscribe_local/subscribeSalt" ]]; then
+                subscribe false false
+            fi
             read -r -p "按回车键返回站点与证书管理..." _
             siteCertMenu
             return 0
@@ -8731,7 +8435,10 @@ manageCDN() {
             echo >/etc/v2ray-agent/cdn
             echo "${setCDNDomain}" >"/etc/v2ray-agent/cdn"
             echoContent green " ---> 修改CDN成功"
-            subscribe false false
+            readNginxSubscribe
+            if [[ -n "${subscribePort}" && -s "/etc/v2ray-agent/subscribe_local/subscribeSalt" ]]; then
+                subscribe false false
+            fi
             read -r -p "按回车键返回站点与证书管理..." _
             siteCertMenu
         else
@@ -8950,22 +8657,6 @@ updateV2RayAgent() {
     echoContent skyBlue "wget --no-cache -O /root/install.sh \"https://raw.githubusercontent.com/BG666888/v2ray-agent/master/install.sh?t=\$(date +%s)\" && chmod 700 /root/install.sh && /root/install.sh"
     echo
     exit 0
-}
-
-# 防火墙
-handleFirewall() {
-    if systemctl status ufw 2>/dev/null | grep -q "active (exited)" && [[ "$1" == "stop" ]]; then
-        systemctl stop ufw >/dev/null 2>&1
-        systemctl disable ufw >/dev/null 2>&1
-        echoContent green " ---> ufw关闭成功"
-
-    fi
-
-    if systemctl status firewalld 2>/dev/null | grep -q "active (running)" && [[ "$1" == "stop" ]]; then
-        systemctl stop firewalld >/dev/null 2>&1
-        systemctl disable firewalld >/dev/null 2>&1
-        echoContent green " ---> firewalld关闭成功"
-    fi
 }
 
 # 安装BBR
@@ -9680,22 +9371,6 @@ escapeDLCRegexPattern() {
     echo "$1" | sed -e 's/[.[\*^$()+?{|]/\\&/g'
 }
 
-# 根据规则行号向上回溯对应name
-getDLCNameByRuleLine() {
-    local ruleLine=$1
-    local dlcFilePath=$2
-    awk -v targetLine="${ruleLine}" '
-    /^[[:space:]]*-[[:space:]]*name:[[:space:]]*/ {
-        line = $0
-        sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", line)
-        currentName = line
-    }
-    NR == targetLine {
-        print currentName
-        exit
-    }' "${dlcFilePath}"
-}
-
 isDomainFormat() {
     local target=$1
     [[ "${target}" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9-]{2,63}$ ]]
@@ -10407,26 +10082,6 @@ unInstallWireGuard() {
         fi
     fi
 }
-# 移除WireGuard分流
-removeWireGuardRoute() {
-    local type=$1
-    if [[ "${coreInstallType}" == "1" ]]; then
-
-        unInstallRouting wireguard_out_"${type}" outboundTag
-
-        removeXrayOutbound "wireguard_out_${type}"
-        if [[ ! -f "${configPath}IPv4_out.json" ]]; then
-            addXrayOutbound IPv4_out
-        fi
-    fi
-
-    # sing-box
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        removeSingBoxRouteRule "wireguard_endpoints_${type}"
-    fi
-
-    unInstallWireGuard "${type}"
-}
 # warp分流-第三方IPv4
 warpRoutingReg() {
     local type=$2
@@ -10658,27 +10313,6 @@ routingToolsMenu() {
     *)
         echoContent red " ---> 输入编号无效，请重新输入 [0-6]"
         routingToolsMenu 1
-        ;;
-    esac
-}
-
-# VMess+WS+TLS 分流
-vmessWSRouting() {
-    echoContent skyBlue "\n功能 1/${totalProgress} : VMess+WS+TLS 分流"
-    echoContent red "\n=============================================================="
-    echoContent yellow "# 注意事项"
-    echoContent yellow "# 使用教程：https://www.v2ray-agent.com/archives/1683226921000 \n"
-
-    echoContent yellow "1.添加出站"
-    echoContent yellow "2.卸载"
-    read -r -p "请选择:" selectType
-
-    case ${selectType} in
-    1)
-        setVMessWSRoutingOutbounds
-        ;;
-    2)
-        removeVMessWSRouting
         ;;
     esac
 }
@@ -13284,41 +12918,6 @@ socks5OutboundRefreshXray() {
 }
 # End SOCKS5 outbound implementation
 
-# socks5 分流规则
-showSingBoxRoutingRules() {
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        if [[ -f "${singBoxConfigPath}$1.json" ]]; then
-            jq .route.rules "${singBoxConfigPath}$1.json"
-        elif [[ "$1" == "socks5_01_outbound_route" && -f "${singBoxConfigPath}socks5_outbound.json" ]]; then
-            echoContent yellow "已安装 sing-box socks5全局出站分流"
-            echoContent yellow "\n出站分流配置："
-            echoContent skyBlue "$(jq .outbounds[0] ${singBoxConfigPath}socks5_outbound.json)"
-        elif [[ "$1" == "socks5_02_inbound_route" && -f "${singBoxConfigPath}20_socks5_inbounds.json" ]]; then
-            echoContent yellow "已安装 sing-box socks5全局入站分流"
-            echoContent yellow "\n出站分流配置："
-            echoContent skyBlue "$(jq .outbounds[0] ${singBoxConfigPath}socks5_outbound.json)"
-        fi
-    fi
-}
-
-# xray内核分流规则
-showXrayRoutingRules() {
-    if [[ "${coreInstallType}" == "1" ]]; then
-        if [[ -f "${configPath}09_routing.json" ]]; then
-            jq ".routing.rules[]|select(.outboundTag==\"$1\")" "${configPath}09_routing.json"
-
-            echoContent yellow "\n已安装 xray-core socks5全局出站分流"
-            echoContent yellow "\n出站分流配置："
-            echoContent skyBlue "$(jq .outbounds[0].settings.servers[0] ${configPath}socks5_outbound.json)"
-
-        elif [[ "$1" == "socks5_outbound" && -f "${configPath}socks5_outbound.json" ]]; then
-            echoContent yellow "\n已安装 xray-core socks5全局出站分流"
-            echoContent yellow "\n出站分流配置："
-            echoContent skyBlue "$(jq .outbounds[0].settings.servers[0] ${configPath}socks5_outbound.json)"
-        fi
-    fi
-}
-
 # 卸载 SOCKS5 分流
 removeSocks5Routing() {
     echoContent skyBlue "\n功能 1/1 : 卸载 SOCKS5 分流"
@@ -13431,80 +13030,6 @@ setSniffRouting() {
     }
 }
 EOF
-}
-
-# 设置sniff routing规则
-setStrategyRouting() {
-    local tag=$1
-    local strategy=$2
-    cat <<EOF >"/etc/v2ray-agent/sing-box/conf/config/strategy_${strategy}_${tag}.json"
-{
-    "route":{
-        "rules":[
-          {
-            "inbound": "${tag}",
-            "action": "resolve",
-            "strategy": "${strategy}"
-          }
-        ]
-    }
-}
-EOF
-}
-# socks5 出站
-# 设置VMess+WS+TLS【仅出站】
-setVMessWSRoutingOutbounds() {
-    read -r -p "请输入VMess+WS+TLS的地址:" setVMessWSTLSAddress
-    echoContent red "=============================================================="
-    echoContent yellow "录入示例:netflix,openai\n"
-    read -r -p "请按照上面示例录入域名:" domainList
-
-    if [[ -z ${domainList} ]]; then
-        echoContent red " ---> 域名不可为空"
-        setVMessWSRoutingOutbounds
-    fi
-
-    if [[ -n "${setVMessWSTLSAddress}" ]]; then
-        removeXrayOutbound VMess-out
-
-        echo
-        read -r -p "请输入VMess+WS+TLS的端口:" setVMessWSTLSPort
-        echo
-        if [[ -z "${setVMessWSTLSPort}" ]]; then
-            echoContent red " ---> 端口不可为空"
-        fi
-
-        read -r -p "请输入VMess+WS+TLS的UUID:" setVMessWSTLSUUID
-        echo
-        if [[ -z "${setVMessWSTLSUUID}" ]]; then
-            echoContent red " ---> UUID不可为空"
-        fi
-
-        read -r -p "请输入VMess+WS+TLS的Path路径:" setVMessWSTLSPath
-        echo
-        if [[ -z "${setVMessWSTLSPath}" ]]; then
-            echoContent red " ---> 路径不可为空"
-        elif ! echo "${setVMessWSTLSPath}" | grep -q "/"; then
-            setVMessWSTLSPath="/${setVMessWSTLSPath}"
-        fi
-        addXrayOutbound "VMess-out"
-        addXrayRouting VMess-out outboundTag "${domainList}"
-        reloadCore
-        echoContent green " ---> 添加分流成功"
-        return 0
-    fi
-    echoContent red " ---> 地址不可为空"
-    setVMessWSRoutingOutbounds
-}
-
-# 移除VMess+WS+TLS分流
-removeVMessWSRouting() {
-
-    removeXrayOutbound VMess-out
-    unInstallRouting VMess-out outboundTag
-
-    reloadCore
-    echoContent green " ---> 卸载成功"
 }
 
 # 重启核心
@@ -14790,17 +14315,21 @@ addOtherSubscribe() {
 }
 # clashMeta配置文件
 clashMetaConfig() {
-    local url=$1
-    local id=$2
-    local publishPath=${3:-/etc/v2ray-agent/subscribe}
+    local id=$1
+    local publishPath=${2:-/etc/v2ray-agent/subscribe}
     local proxiesBlock="proxies: []"
     local proxyNamesList=""
+    local manualProxyNamesList="      - DIRECT"
     if [[ -s "${publishPath}/clashMeta/${id}" ]]; then
         proxiesBlock=$(cat "${publishPath}/clashMeta/${id}")
         proxyNamesList=$(grep -E '^[[:space:]]*-[[:space:]]*name:' "${publishPath}/clashMeta/${id}" | sed -E 's/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/      - /')
     fi
-    if [[ -z "${proxyNamesList}" ]]; then
-        proxyNamesList="      - DIRECT"
+    if [[ -n "${proxyNamesList}" ]]; then
+        manualProxyNamesList="${proxyNamesList}"
+    fi
+    local proxyNamesSuffix=""
+    if [[ -n "${proxyNamesList}" ]]; then
+        proxyNamesSuffix=$'\n'"${proxyNamesList}"
     fi
     cat <<EOF >"${publishPath}/clashMetaProfiles/${id}"
 log-level: info
@@ -14868,7 +14397,7 @@ dns:
     '+.cn':
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
-    "rule-set:ChinaDomain,PrivateDomain":
+    "rule-set:ChinaDomain,PrivateDomain,AppleCN":
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
 
@@ -14879,37 +14408,59 @@ proxy-groups:
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Proxy.svg
     proxies:
-      - 手动切换
-${proxyNamesList}
+      - 手动切换${proxyNamesSuffix}
   - name: 手动切换
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Static.svg
     proxies:
-${proxyNamesList}
+${manualProxyNamesList}
+  - name: AI
+    type: select
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/OpenAI.svg
+    proxies:
+      - 默认代理
+      - 手动切换${proxyNamesSuffix}
+  - name: Telegram
+    type: select
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Telegram.svg
+    proxies:
+      - 默认代理
+      - 手动切换${proxyNamesSuffix}
   - name: YouTube
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/YouTube.svg
     proxies:
       - 默认代理
       - 手动切换
-      - DIRECT
-${proxyNamesList}
+      - DIRECT${proxyNamesSuffix}
   - name: Google
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Google.svg
     proxies:
       - 默认代理
       - 手动切换
-      - DIRECT
-${proxyNamesList}
+      - DIRECT${proxyNamesSuffix}
   - name: TikTok
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/TikTok.svg
     proxies:
       - 默认代理
       - 手动切换
+      - DIRECT${proxyNamesSuffix}
+  - name: 流媒体
+    type: select
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Netflix.svg
+    proxies:
+      - 默认代理
+      - 手动切换
+      - DIRECT${proxyNamesSuffix}
+  - name: Apple
+    type: select
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Apple.svg
+    proxies:
       - DIRECT
-${proxyNamesList}
+      - 默认代理
+      - 手动切换${proxyNamesSuffix}
   - name: AdBlock
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/AdBlock.svg
@@ -14945,6 +14496,34 @@ rule-providers:
     interval: 86400
     url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs
     path: ./ruleset/adblock.mrs
+  OpenAI:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.mrs
+    path: ./ruleset/openai.mrs
+  ClaudeAI:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/anthropic.mrs
+    path: ./ruleset/claudeai.mrs
+  Telegram:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/telegram.mrs
+    path: ./ruleset/telegram.mrs
+  TelegramIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.mrs
+    path: ./ruleset/telegram_ip.mrs
   YouTube:
     type: http
     behavior: domain
@@ -14973,6 +14552,55 @@ rule-providers:
     interval: 86400
     url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/tiktok.mrs
     path: ./ruleset/tiktok.mrs
+  Netflix:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/netflix.mrs
+    path: ./ruleset/netflix.mrs
+  NetflixIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/netflix.mrs
+    path: ./ruleset/netflix_ip.mrs
+  Disney:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/disney.mrs
+    path: ./ruleset/disney.mrs
+  Spotify:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/spotify.mrs
+    path: ./ruleset/spotify.mrs
+  HBO:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/hbo.mrs
+    path: ./ruleset/hbo.mrs
+  AppleCN:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs
+    path: ./ruleset/apple_cn.mrs
+  Apple:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs
+    path: ./ruleset/apple.mrs
   GlobalDomain:
     type: http
     behavior: domain
@@ -15007,11 +14635,21 @@ rules:
   # 3. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
   - RULE-SET,AdBlock,AdBlock
 
-  # 4. 常用海外服务专项分流
+  # 4. 常用海外服务与专项分流
+  - RULE-SET,OpenAI,AI
+  - RULE-SET,ClaudeAI,AI
+  - RULE-SET,Telegram,Telegram
+  - RULE-SET,TelegramIP,Telegram,no-resolve
   - RULE-SET,YouTube,YouTube
   - RULE-SET,Google,Google
   - RULE-SET,GoogleIP,Google,no-resolve
   - RULE-SET,TikTok,TikTok
+  - RULE-SET,Netflix,流媒体
+  - RULE-SET,NetflixIP,流媒体,no-resolve
+  - RULE-SET,Disney,流媒体
+  - RULE-SET,Spotify,流媒体
+  - RULE-SET,HBO,流媒体
+  - RULE-SET,Apple,Apple
 
   # 5. 大陆域名优先直连（置于 GlobalDomain 之前，确保国内站点 100% 优先直连）
   - DOMAIN-SUFFIX,cn,直连
@@ -15173,8 +14811,7 @@ subscribe() (
 
                     sed -i '1i\proxies:' "${subscribePublishPath}/clashMeta/${emailMd5}" || return 1
 
-                    local clashProxyUrl="${subscribeType}://${currentDomain}/s/clashMeta/${emailMd5}"
-                    clashMetaConfig "${clashProxyUrl}" "${emailMd5}" "${subscribePublishPath}" || return 1
+                    clashMetaConfig "${emailMd5}" "${subscribePublishPath}" || return 1
                 fi
                 if [[ -f "/etc/v2ray-agent/subscribe_local/sing-box/${email}" ]]; then
                     cp "/etc/v2ray-agent/subscribe_local/sing-box/${email}" "${subscribePublishPath}/sing-box_profiles/${emailMd5}" || return 1
@@ -15189,7 +14826,7 @@ subscribe() (
                     jq --slurpfile nodes "/etc/v2ray-agent/subscribe_local/sing-box/${email}" '
                       ($nodes[0] | map(.tag)) as $tags |
                       del(.inbounds[]?.stack) |
-                      .outbounds |= (map(if has("outbounds") then .outbounds = (.outbounds + ($tags - .outbounds)) else . end) + ($nodes[0] | unique_by(.tag)))' \
+                      .outbounds |= (map(if has("outbounds") and .tag != "直连" then .outbounds = (.outbounds + ($tags - .outbounds)) else . end) + ($nodes[0] | unique_by(.tag)))' \
                         "${subscribePublishPath}/sing-box/${emailMd5}_download" >"${subscribePublishPath}/sing-box/${emailMd5}_tmp" &&
                         jq -e 'type == "object" and (.outbounds | type == "array") and ((.outbounds | map(.tag) | length) == (.outbounds | map(.tag) | unique | length))' "${subscribePublishPath}/sing-box/${emailMd5}_tmp" >/dev/null 2>&1 || {
                         echoContent red " ---> 生成的 sing-box 订阅配置校验失败"
@@ -16097,7 +15734,15 @@ manageReality() {
             manageReality 1
             return 0
         fi
-        subscribe false || echoContent yellow " ---> 订阅刷新未完成，请稍后手动更新"
+        readInstallType
+        readInstallProtocolType
+        readConfigHostPathUUID
+        readCustomPort
+        readSingBoxConfig
+        readNginxSubscribe
+        if [[ -n "${subscribePort}" && -s "/etc/v2ray-agent/subscribe_local/subscribeSalt" ]]; then
+            subscribe false false >/dev/null 2>&1 || echoContent yellow " ---> 订阅刷新未完成，请稍后手动更新"
+        fi
         read -r -p "按回车键返回 REALITY 管理..." _
         manageReality 1
         ;;
@@ -16106,62 +15751,6 @@ manageReality() {
         manageReality 1
         ;;
     esac
-}
-
-# 安装reality scanner
-installRealityScanner() {
-    if [[ ! -f "/etc/v2ray-agent/xray/reality_scan/RealiTLScanner-linux-64" ]]; then
-        version=$(curl -fsSL https://api.github.com/repos/XTLS/RealiTLScanner/releases?per_page=1 | jq -r '.[0].tag_name // empty')
-        if [[ -z "${version}" ]]; then
-            echoContent red " ---> 获取 RealiTLScanner 最新版本失败"
-            return 1
-        fi
-        mkdir -p /etc/v2ray-agent/xray/reality_scan/
-        if ! wget -c -q -P /etc/v2ray-agent/xray/reality_scan/ "https://github.com/XTLS/RealiTLScanner/releases/download/${version}/RealiTLScanner-linux-64"; then
-            echoContent red " ---> RealiTLScanner 下载失败"
-            return 1
-        fi
-        chmod 755 /etc/v2ray-agent/xray/reality_scan/RealiTLScanner-linux-64
-    fi
-}
-# reality scanner
-realityScanner() {
-    echoContent skyBlue "\n进度 1/1 : 扫描Reality域名"
-    echoContent red "\n=============================================================="
-    echoContent yellow "# 注意事项"
-    echoContent yellow "扫描完成后，请自行检查扫描网站结果内容是否合规，需个人承担风险"
-    echoContent red "某些IDC不允许扫描操作，比如搬瓦工，其中风险请自行承担\n"
-    echoContent yellow "1.扫描IPv4"
-    echoContent yellow "2.扫描IPv6"
-    echoContent red "=============================================================="
-    read -r -p "请选择:" realityScannerStatus
-    local type=
-    if [[ "${realityScannerStatus}" == "1" ]]; then
-        type=4
-    elif [[ "${realityScannerStatus}" == "2" ]]; then
-        type=6
-    fi
-
-    read -r -p "某些IDC不允许扫描操作，比如搬瓦工，其中风险请自行承担，是否继续？[y/n]:" scanStatus
-
-    if [[ "${scanStatus}" != "y" ]]; then
-        return 0
-    fi
-
-    publicIP=$(getPublicIP "${type}")
-    echoContent yellow "IP:${publicIP}"
-    if [[ -z "${publicIP}" ]]; then
-        echoContent red " ---> 无法获取IP"
-        return 1
-    fi
-
-    read -r -p "IP是否正确？[y/n]:" ipStatus
-    if [[ "${ipStatus}" == "y" ]]; then
-        echoContent yellow "结果存储在 /etc/v2ray-agent/xray/reality_scan/result.log 文件中\n"
-        /etc/v2ray-agent/xray/reality_scan/RealiTLScanner-linux-64 -addr "${publicIP}" | tee /etc/v2ray-agent/xray/reality_scan/result.log
-    else
-        echoContent red " ---> 无法读取正确IP"
-    fi
 }
 # tuic管理
 manageTuic() {
@@ -16472,7 +16061,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr1          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr2          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
