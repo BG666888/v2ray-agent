@@ -11182,7 +11182,7 @@ updateSocks5InboundRules() {
 }
 
 socks5Routing() {
-    echoContent skyBlue "\n功能 1/${totalProgress} : Socks5分流"
+    echoContent skyBlue "\n功能 1/${totalProgress} : SOCKS5 分流"
     echoContent red "\n=============================================================="
     echoContent red "# 注意事项"
     echoContent yellow "# 流量明文访问"
@@ -11967,10 +11967,10 @@ orderSingBoxBlacklist() {
     for name in block_domain_route cn_block_route block_ip_route cn_block_ip_route; do
         [[ ! -f "$dir/$name.json" ]] || blocks+=("$dir/$name.json")
     done
-    [[ ${#blocks[@]} -gt 0 || -f "$dir/00_allow_domain_route.json" ]] || return 0
     for name in 00_0_ipv6_global_route 00_0_warp_IPv4_global_route 00_0_warp_IPv6_global_route; do
         [[ ! -f "$dir/$name.json" ]] || globals+=("$dir/$name.json")
     done
+    [[ ${#blocks[@]} -gt 0 || -f "$dir/00_allow_domain_route.json" || ${#globals[@]} -gt 0 ]] || return 0
     local allow=/dev/null guard=false
     [[ ! -f "$dir/00_allow_domain_route.json" ]] || allow="$dir/00_allow_domain_route.json"
     [[ ! -f "$dir/00_socks5_guard.json" ]] || guard=true
@@ -13300,13 +13300,13 @@ showXrayRoutingRules() {
     fi
 }
 
-# 卸载Socks5分流
+# 卸载 SOCKS5 分流
 removeSocks5Routing() {
-    echoContent skyBlue "\n功能 1/1 : 卸载Socks5分流"
+    echoContent skyBlue "\n功能 1/1 : 卸载 SOCKS5 分流"
     echoContent red "\n=============================================================="
 
-    echoContent yellow "1.卸载Socks5出站"
-    echoContent yellow "2.卸载Socks5入站"
+    echoContent yellow "1.卸载 SOCKS5 出站"
+    echoContent yellow "2.卸载 SOCKS5 入站"
     echoContent yellow "3.卸载全部"
     read -r -p "请选择:" unInstallSocks5RoutingStatus
     if [[ "${unInstallSocks5RoutingStatus}" == "2" ]]; then
