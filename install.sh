@@ -8947,7 +8947,7 @@ updateV2RayAgent() {
     echoContent yellow " ---> 请手动执行 [vasma] 打开脚本"
     echoContent green " ---> 当前版本：${version}\n"
     echoContent yellow "如更新不成功，请手动执行下面命令\n"
-    echoContent skyBlue "wget -P /root -N \"https://raw.githubusercontent.com/BG666888/v2ray-agent/master/install.sh?t=\$(date +%s)\" && chmod 700 /root/install.sh && /root/install.sh"
+    echoContent skyBlue "wget --no-cache -O /root/install.sh \"https://raw.githubusercontent.com/BG666888/v2ray-agent/master/install.sh?t=\$(date +%s)\" && chmod 700 /root/install.sh && /root/install.sh"
     echo
     exit 0
 }
