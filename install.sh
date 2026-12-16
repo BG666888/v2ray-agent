@@ -15009,7 +15009,7 @@ rules:
   # 5. 全球海外加速域名
   - RULE-SET,GlobalDomain,默认代理
 
-  # 6. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，使未被规则集收录的国内小网站也能按国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  # 6. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
   - RULE-SET,ChinaIP,直连
   - GEOIP,CN,直连,no-resolve
 
