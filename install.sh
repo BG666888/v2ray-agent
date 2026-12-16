@@ -14338,7 +14338,7 @@ ipv6: false
 geodata-mode: false
 mixed-port: 7890
 allow-lan: true
-find-process-mode: strict
+find-process-mode: off
 external-controller: 0.0.0.0:9090
 
 profile:
@@ -14658,9 +14658,8 @@ rules:
   # 6. 全球海外加速域名
   - RULE-SET,GlobalDomain,默认代理
 
-  # 7. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  # 7. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露，且避免重复加载 GEOIP MMDB）
   - RULE-SET,ChinaIP,直连
-  - GEOIP,CN,直连,no-resolve
 
   # 8. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
   - MATCH,默认代理
@@ -16061,7 +16060,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr2          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr3          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
