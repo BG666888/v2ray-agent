@@ -14840,6 +14840,11 @@ dns:
   fake-ip-filter:
     - '*.lan'
     - '*.local'
+    - '+.arpa'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.ntp.org.cn'
+    - '+.pool.ntp.org'
     - '*.msftncsi.com'
     - '*.msftconnecttest.com'
     - 'msftncsi.com'
@@ -14856,289 +14861,160 @@ dns:
     - https://doh.pub/dns-query
   # 默认 DNS 强制走代理隧道（彻底杜绝访问随机海外测试域名时泄露国内 DNS）
   nameserver:
-    - https://1.1.1.1/dns-query#DNS_Proxy
-    - https://8.8.8.8/dns-query#DNS_Proxy
+    - https://1.1.1.1/dns-query#默认代理
+    - https://8.8.8.8/dns-query#默认代理
   # 仅明确属于中国大陆与局域网的域名才使用国内 DoH 解析
   nameserver-policy:
     '+.cn':
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
-    "rule-set:ChinaMaxDomain,ChinaMedia,Lan":
+    "rule-set:ChinaDomain,PrivateDomain":
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
 
 ${proxiesBlock}
 
 proxy-groups:
+  - name: 默认代理
+    type: select
+    proxies:
+      - 手动切换
+${proxyNamesList}
   - name: 手动切换
     type: select
     proxies:
 ${proxyNamesList}
-  - name: 自动选择
-    type: url-test
-    url: https://cp.cloudflare.com/generate_204
-    interval: 300
-    tolerance: 50
-    proxies:
-${proxyNamesList}
-
-  - name: 全球代理
+  - name: YouTube
     type: select
     proxies:
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-
-  - name: 流媒体
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
-      - DIRECT
-${proxyNamesList}
-  - name: DNS_Proxy
-    type: select
-    proxies:
-      - 自动选择
+      - 默认代理
       - 手动切换
       - DIRECT
-${proxyNamesList}
-
-  - name: Telegram
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
 ${proxyNamesList}
   - name: Google
     type: select
     proxies:
+      - 默认代理
       - 手动切换
-      - 自动选择
       - DIRECT
 ${proxyNamesList}
-  - name: YouTube
+  - name: TikTok
     type: select
     proxies:
+      - 默认代理
       - 手动切换
-      - 自动选择
-${proxyNamesList}
-  - name: Netflix
-    type: select
-    proxies:
-      - 流媒体
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-  - name: Spotify
-    type: select
-    proxies:
-      - 流媒体
-      - 手动切换
-      - 自动选择
       - DIRECT
 ${proxyNamesList}
-  - name: HBO
+  - name: AdBlock
     type: select
     proxies:
-      - 流媒体
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-  - name: Bing
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-
-  - name: OpenAI
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-
-  - name: ClaudeAI
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-
-  - name: Disney
-    type: select
-    proxies:
-      - 流媒体
-      - 手动切换
-      - 自动选择
-${proxyNamesList}
-  - name: GitHub
-    type: select
-    proxies:
-      - 手动切换
-      - 自动选择
+      - REJECT
       - DIRECT
-${proxyNamesList}
-
-  - name: 国内媒体
+  - name: 直连
     type: select
     proxies:
       - DIRECT
-      - 手动切换
-  - name: 本地直连
-    type: select
-    proxies:
-      - DIRECT
-      - 自动选择
-  - name: 漏网之鱼
-    type: select
-    proxies:
-      - 全球代理
-      - 手动切换
-      - 自动选择
-      - DIRECT
+      - 默认代理
 
 rule-providers:
-  Lan:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Lan/Lan.yaml
-    path: ./ruleset/lan.yaml
-  AdvertisingLite:
+  PrivateDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/AdvertisingLite/AdvertisingLite_Domain.yaml
-    path: ./ruleset/advertising_lite.yaml
-  OpenAI:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs
+    path: ./ruleset/private_domain.mrs
+  PrivateIP:
     type: http
-    behavior: classical
+    behavior: ipcidr
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml
-    path: ./ruleset/openai.yaml
-  ClaudeAI:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs
+    path: ./ruleset/private_ip.mrs
+  AdBlock:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Claude/Claude.yaml
-    path: ./ruleset/claudeai.yaml
-  Bing:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Bing/Bing.yaml
-    path: ./ruleset/bing.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs
+    path: ./ruleset/adblock.mrs
   YouTube:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/YouTube/YouTube.yaml
-    path: ./ruleset/youtube.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/youtube.mrs
+    path: ./ruleset/youtube.mrs
   Google:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Google/Google.yaml
-    path: ./ruleset/google.yaml
-  GitHub:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google.mrs
+    path: ./ruleset/google.mrs
+  GoogleIP:
     type: http
-    behavior: classical
+    behavior: ipcidr
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/GitHub/GitHub.yaml
-    path: ./ruleset/github.yaml
-  Telegram:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/google.mrs
+    path: ./ruleset/google_ip.mrs
+  TikTok:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Telegram/Telegram.yaml
-    path: ./ruleset/telegram.yaml
-  Netflix:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Netflix/Netflix.yaml
-    path: ./ruleset/netflix.yaml
-  Spotify:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Spotify/Spotify.yaml
-    path: ./ruleset/spotify.yaml
-  HBO:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/HBO/HBO.yaml
-    path: ./ruleset/hbo.yaml
-  Disney:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Disney/Disney.yaml
-    path: ./ruleset/disney.yaml
-  ChinaMedia:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMedia/ChinaMedia.yaml
-    path: ./ruleset/chinamedia.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/tiktok.mrs
+    path: ./ruleset/tiktok.mrs
   GlobalDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Global/Global_Domain.yaml
-    path: ./ruleset/global_domain.yaml
-  ChinaMaxDomain:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs
+    path: ./ruleset/global_domain.mrs
+  ChinaDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMax/ChinaMax_Domain.yaml
-    path: ./ruleset/chinamax_domain.yaml
-  ChinaMaxIPNoIPv6:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs
+    path: ./ruleset/china_domain.mrs
+  ChinaIP:
     type: http
     behavior: ipcidr
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMax/ChinaMax_IP_No_IPv6.yaml
-    path: ./ruleset/chinamax_ip.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs
+    path: ./ruleset/china_ip.mrs
 
 rules:
-  # 1. 局域网与私有网络直连（最高优先级，no-resolve 防止反向 DNS 解析泄露）
-  - RULE-SET,Lan,本地直连,no-resolve
+  # 1. 局域网与私有网络直连（IP 规则加 no-resolve 防止反向 DNS 解析泄露）
+  - RULE-SET,PrivateDomain,直连
+  - RULE-SET,PrivateIP,直连,no-resolve
 
-  # 2. 广告拦截（blackmatrix7 轻量广告域名规则）
-  - RULE-SET,AdvertisingLite,REJECT
+  # 2. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
+  - RULE-SET,AdBlock,AdBlock
 
-  # 3. AI 平台精准分流（blackmatrix7 专项规则）
-  - RULE-SET,OpenAI,OpenAI,no-resolve
-  - RULE-SET,ClaudeAI,ClaudeAI,no-resolve
-  - RULE-SET,Bing,Bing,no-resolve
+  # 3. 常用海外服务专项分流
+  - RULE-SET,YouTube,YouTube
+  - RULE-SET,Google,Google
+  - RULE-SET,GoogleIP,Google,no-resolve
+  - RULE-SET,TikTok,TikTok
 
-  # 4. 国际流媒体与常用海外服务（blackmatrix7 专项规则）
-  - RULE-SET,YouTube,YouTube,no-resolve
-  - RULE-SET,Google,Google,no-resolve
-  - RULE-SET,GitHub,GitHub,no-resolve
-  - RULE-SET,Telegram,Telegram,no-resolve
-  - RULE-SET,Netflix,Netflix,no-resolve
-  - RULE-SET,Spotify,Spotify,no-resolve
-  - RULE-SET,HBO,HBO,no-resolve
-  - RULE-SET,Disney,Disney,no-resolve
+  # 4. 大陆域名优先直连（置于 GlobalDomain 之前，确保国内站点 100% 优先直连）
+  - DOMAIN-SUFFIX,cn,直连
+  - RULE-SET,ChinaDomain,直连
 
-  # 5. 国内媒体与大陆全量域名优先直连（置于 GlobalDomain 之前，确保国内网站 100% 优先直连）
-  - RULE-SET,ChinaMedia,国内媒体,no-resolve
-  - DOMAIN-SUFFIX,cn,本地直连
-  - RULE-SET,ChinaMaxDomain,本地直连
+  # 5. 全球海外加速域名
+  - RULE-SET,GlobalDomain,默认代理
 
-  # 6. 全球海外加速域名
-  - RULE-SET,GlobalDomain,全球代理
+  # 6. 大陆 IP 段与 GEOIP 兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  - RULE-SET,ChinaIP,直连
+  - GEOIP,CN,直连,no-resolve
 
-  # 7. 大陆 IP 段与 GEOIP 兜底直连（必须加 no-resolve，防止对未知海外域名触发本地 DNS 解析导致 DNS 泄露）
-  - RULE-SET,ChinaMaxIPNoIPv6,本地直连,no-resolve
-  - GEOIP,CN,本地直连,no-resolve
-
-  # 8. 最终兜底（所有未匹配的海外及随机测试域名直接发往代理远端解析，零 DNS 泄露）
-  - MATCH,漏网之鱼
+  # 7. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
+  - MATCH,默认代理
 EOF
 
 }
@@ -16585,7 +16461,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2              快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr1          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress

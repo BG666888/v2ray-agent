@@ -7,7 +7,7 @@
   "http_clients": [
     {
       "tag": "rule_set_http",
-      "detour": "本地直连"
+      "detour": "直连"
     }
   ],
   "experimental": {
@@ -15,7 +15,7 @@
       "external_controller": "127.0.0.1:9090",
       "external_ui": "metacubexd",
       "external_ui_download_url": "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip",
-      "external_ui_download_detour": "自动选择",
+      "external_ui_download_detour": "默认代理",
       "default_mode": "rule"
     },
     "cache_file": {
@@ -29,7 +29,7 @@
         "type": "https",
         "server": "1.1.1.1",
         "server_port": 443,
-        "detour": "自动选择",
+        "detour": "默认代理",
         "path": "/dns-query"
       },
       {
@@ -110,115 +110,56 @@
   ],
   "outbounds": [
     {
-      "type": "urltest",
-      "tag": "自动选择",
-      "outbounds": [],
-      "url": "https://www.gstatic.com/generate_204",
-      "interval": "3m",
-      "tolerance": 50,
-      "interrupt_exist_connections": false
+      "type": "selector",
+      "tag": "默认代理",
+      "outbounds": [
+        "手动切换"
+      ],
+      "default": "手动切换"
     },
     {
       "type": "selector",
       "tag": "手动切换",
-      "outbounds": [
-        "自动选择"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "ClaudeAI",
-      "outbounds": [
-        "手动切换",
-        "自动选择"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "OpenAI",
-      "outbounds": [
-        "手动切换",
-        "自动选择"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "Telegram",
-      "outbounds": [
-        "手动切换",
-        "自动选择"
-      ]
+      "outbounds": []
     },
     {
       "type": "selector",
       "tag": "YouTube",
       "outbounds": [
+        "默认代理",
         "手动切换",
-        "自动选择"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "netflix",
-      "outbounds": [
-        "手动切换",
-        "自动选择"
-      ]
+        "direct"
+      ],
+      "default": "默认代理"
     },
     {
       "type": "selector",
       "tag": "Google",
       "outbounds": [
+        "默认代理",
         "手动切换",
-        "自动选择"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "Github",
-      "outbounds": [
-        "手动切换",
-        "自动选择",
         "direct"
-      ]
+      ],
+      "default": "默认代理"
     },
     {
       "type": "selector",
-      "tag": "Apple",
+      "tag": "TikTok",
       "outbounds": [
+        "默认代理",
         "手动切换",
-        "自动选择",
         "direct"
-      ]
+      ],
+      "default": "默认代理"
     },
     {
       "type": "selector",
-      "tag": "Microsoft",
-      "outbounds": [
-        "手动切换",
-        "自动选择",
-        "direct"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "本地直连",
+      "tag": "直连",
       "outbounds": [
         "direct",
-        "手动切换",
-        "自动选择"
+        "默认代理"
       ],
       "default": "direct"
-    },
-    {
-      "type": "selector",
-      "tag": "漏网之鱼",
-      "outbounds": [
-        "自动选择",
-        "手动切换",
-        "direct"
-      ],
-      "default": "自动选择"
     },
     {
       "tag": "direct",
@@ -237,59 +178,10 @@
         "update_interval": "1d"
       },
       {
-        "tag": "geosite-anthropic",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/anthropic.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-openai@ads",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/openai@ads.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-openai",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/openai.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-telegram",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geoip-telegram",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/telegram.srs",
-        "update_interval": "1d"
-      },
-      {
         "tag": "geosite-youtube",
         "type": "remote",
         "format": "binary",
         "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/youtube.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-netflix",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/netflix.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geoip-netflix",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/netflix.srs",
         "update_interval": "1d"
       },
       {
@@ -307,24 +199,10 @@
         "update_interval": "1d"
       },
       {
-        "tag": "geosite-github",
+        "tag": "geosite-tiktok",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/github.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-apple",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple.srs",
-        "update_interval": "1d"
-      },
-      {
-        "tag": "geosite-microsoft",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft.srs",
+        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/tiktok.srs",
         "update_interval": "1d"
       },
       {
@@ -378,11 +256,11 @@
       },
       {
         "clash_mode": "global",
-        "outbound": "手动切换"
+        "outbound": "默认代理"
       },
       {
         "clash_mode": "direct",
-        "outbound": "本地直连"
+        "outbound": "直连"
       },
       {
         "type": "logical",
@@ -412,62 +290,9 @@
       },
       {
         "rule_set": [
-          "geosite-telegram",
-          "geoip-telegram"
-        ],
-        "outbound": "Telegram"
-      },
-      {
-        "rule_set": [
-          "geosite-anthropic"
-        ],
-        "outbound": "ClaudeAI"
-      },
-      {
-        "domain_suffix": [
-          "claude.ai",
-          "claude.com",
-          "anthropic.com",
-          "claudeusercontent.com"
-        ],
-        "outbound": "ClaudeAI"
-      },
-      {
-        "rule_set": [
-          "geosite-openai@ads"
-        ],
-        "action": "reject",
-        "method": "default",
-        "no_drop": false
-      },
-      {
-        "rule_set": [
-          "geosite-openai"
-        ],
-        "outbound": "OpenAI"
-      },
-      {
-        "domain_suffix": [
-          "chatgpt.com",
-          "openai.com",
-          "oaistatic.com",
-          "oaiusercontent.com",
-          "sora.com"
-        ],
-        "outbound": "OpenAI"
-      },
-      {
-        "rule_set": [
           "geosite-youtube"
         ],
         "outbound": "YouTube"
-      },
-      {
-        "rule_set": [
-          "geosite-netflix",
-          "geoip-netflix"
-        ],
-        "outbound": "netflix"
       },
       {
         "rule_set": [
@@ -478,50 +303,38 @@
       },
       {
         "rule_set": [
-          "geosite-github"
+          "geosite-tiktok"
         ],
-        "outbound": "Github"
-      },
-      {
-        "rule_set": [
-          "geosite-apple"
-        ],
-        "outbound": "Apple"
-      },
-      {
-        "rule_set": [
-          "geosite-microsoft"
-        ],
-        "outbound": "Microsoft"
+        "outbound": "TikTok"
       },
       {
         "rule_set": [
           "geosite-private",
           "geosite-cn"
         ],
-        "outbound": "本地直连"
+        "outbound": "直连"
       },
       {
         "domain_suffix": [
           ".cn"
         ],
-        "outbound": "本地直连"
+        "outbound": "直连"
       },
       {
         "rule_set": [
           "geosite-geolocation-!cn"
         ],
-        "outbound": "手动切换"
+        "outbound": "默认代理"
       },
       {
         "rule_set": [
           "geoip-private",
           "geoip-cn"
         ],
-        "outbound": "本地直连"
+        "outbound": "直连"
       }
     ],
-    "final": "漏网之鱼",
+    "final": "默认代理",
     "auto_detect_interface": true
   }
 }
