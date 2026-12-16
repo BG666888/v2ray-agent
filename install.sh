@@ -14863,7 +14863,7 @@ dns:
     '+.cn':
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
-    "rule-set:ChinaMaxDomain,ChinaMedia,Lan":
+    "rule-set:ChinaMaxDomain,ChinaMedia,PrivateDomain":
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
 
@@ -15000,133 +15000,182 @@ ${proxyNamesList}
       - DIRECT
 
 rule-providers:
-  Lan:
-    type: http
-    behavior: classical
-    interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Lan/Lan.yaml
-    path: ./ruleset/lan.yaml
-  AdvertisingLite:
+  PrivateDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/AdvertisingLite/AdvertisingLite_Domain.yaml
-    path: ./ruleset/advertising_lite.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs
+    path: ./ruleset/private_domain.mrs
+  PrivateIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs
+    path: ./ruleset/private_ip.mrs
+  Advertising:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs
+    path: ./ruleset/advertising.mrs
   OpenAI:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml
-    path: ./ruleset/openai.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/openai.mrs
+    path: ./ruleset/openai.mrs
   ClaudeAI:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Claude/Claude.yaml
-    path: ./ruleset/claudeai.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/anthropic.mrs
+    path: ./ruleset/claudeai.mrs
   Bing:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Bing/Bing.yaml
-    path: ./ruleset/bing.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/bing.mrs
+    path: ./ruleset/bing.mrs
   YouTube:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/YouTube/YouTube.yaml
-    path: ./ruleset/youtube.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/youtube.mrs
+    path: ./ruleset/youtube.mrs
   Google:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Google/Google.yaml
-    path: ./ruleset/google.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google.mrs
+    path: ./ruleset/google.mrs
+  GoogleIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/google.mrs
+    path: ./ruleset/google_ip.mrs
   GitHub:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/GitHub/GitHub.yaml
-    path: ./ruleset/github.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/github.mrs
+    path: ./ruleset/github.mrs
   Telegram:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Telegram/Telegram.yaml
-    path: ./ruleset/telegram.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/telegram.mrs
+    path: ./ruleset/telegram.mrs
+  TelegramIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.mrs
+    path: ./ruleset/telegram_ip.mrs
   Netflix:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Netflix/Netflix.yaml
-    path: ./ruleset/netflix.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/netflix.mrs
+    path: ./ruleset/netflix.mrs
+  NetflixIP:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    interval: 86400
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/netflix.mrs
+    path: ./ruleset/netflix_ip.mrs
   Spotify:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Spotify/Spotify.yaml
-    path: ./ruleset/spotify.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/spotify.mrs
+    path: ./ruleset/spotify.mrs
   HBO:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/HBO/HBO.yaml
-    path: ./ruleset/hbo.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/hbo.mrs
+    path: ./ruleset/hbo.mrs
   Disney:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Disney/Disney.yaml
-    path: ./ruleset/disney.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/disney.mrs
+    path: ./ruleset/disney.mrs
   ChinaMedia:
     type: http
-    behavior: classical
+    behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMedia/ChinaMedia.yaml
-    path: ./ruleset/chinamedia.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-entertainment-cn.mrs
+    path: ./ruleset/chinamedia.mrs
   GlobalDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Global/Global_Domain.yaml
-    path: ./ruleset/global_domain.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs
+    path: ./ruleset/global_domain.mrs
   ChinaMaxDomain:
     type: http
     behavior: domain
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMax/ChinaMax_Domain.yaml
-    path: ./ruleset/chinamax_domain.yaml
-  ChinaMaxIPNoIPv6:
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs
+    path: ./ruleset/chinamax_domain.mrs
+  ChinaMaxIP:
     type: http
     behavior: ipcidr
+    format: mrs
     interval: 86400
-    url: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/ChinaMax/ChinaMax_IP_No_IPv6.yaml
-    path: ./ruleset/chinamax_ip.yaml
+    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs
+    path: ./ruleset/chinamax_ip.mrs
 
 rules:
-  # 1. 局域网与私有网络直连（最高优先级，no-resolve 防止反向 DNS 解析泄露）
-  - RULE-SET,Lan,本地直连,no-resolve
+  # 1. 局域网与私有网络直连（最高优先级，IP 规则加 no-resolve 防止反向 DNS 解析泄露）
+  - RULE-SET,PrivateDomain,本地直连
+  - RULE-SET,PrivateIP,本地直连,no-resolve
 
-  # 2. 广告拦截（blackmatrix7 轻量广告域名规则）
-  - RULE-SET,AdvertisingLite,REJECT
+  # 2. 广告拦截（MetaCubeX 官方全量广告域名规则 .mrs）
+  - RULE-SET,Advertising,REJECT
 
-  # 3. AI 平台精准分流（blackmatrix7 专项规则）
-  - RULE-SET,OpenAI,OpenAI,no-resolve
-  - RULE-SET,ClaudeAI,ClaudeAI,no-resolve
-  - RULE-SET,Bing,Bing,no-resolve
+  # 3. AI 平台精准分流（MetaCubeX 官方 .mrs 规则）
+  - RULE-SET,OpenAI,OpenAI
+  - RULE-SET,ClaudeAI,ClaudeAI
+  - RULE-SET,Bing,Bing
 
-  # 4. 国际流媒体与常用海外服务（blackmatrix7 专项规则）
-  - RULE-SET,YouTube,YouTube,no-resolve
-  - RULE-SET,Google,Google,no-resolve
-  - RULE-SET,GitHub,GitHub,no-resolve
-  - RULE-SET,Telegram,Telegram,no-resolve
-  - RULE-SET,Netflix,Netflix,no-resolve
-  - RULE-SET,Spotify,Spotify,no-resolve
-  - RULE-SET,HBO,HBO,no-resolve
-  - RULE-SET,Disney,Disney,no-resolve
+  # 4. 国际流媒体与常用海外服务（MetaCubeX 官方 .mrs 规则）
+  - RULE-SET,YouTube,YouTube
+  - RULE-SET,Google,Google
+  - RULE-SET,GoogleIP,Google,no-resolve
+  - RULE-SET,GitHub,GitHub
+  - RULE-SET,Telegram,Telegram
+  - RULE-SET,TelegramIP,Telegram,no-resolve
+  - RULE-SET,Netflix,Netflix
+  - RULE-SET,NetflixIP,Netflix,no-resolve
+  - RULE-SET,Spotify,Spotify
+  - RULE-SET,HBO,HBO
+  - RULE-SET,Disney,Disney
 
   # 5. 国内媒体与大陆全量域名优先直连（置于 GlobalDomain 之前，确保国内网站 100% 优先直连）
-  - RULE-SET,ChinaMedia,国内媒体,no-resolve
+  - RULE-SET,ChinaMedia,国内媒体
   - DOMAIN-SUFFIX,cn,本地直连
   - RULE-SET,ChinaMaxDomain,本地直连
 
@@ -15134,7 +15183,7 @@ rules:
   - RULE-SET,GlobalDomain,全球代理
 
   # 7. 大陆 IP 段与 GEOIP 兜底直连（必须加 no-resolve，防止对未知海外域名触发本地 DNS 解析导致 DNS 泄露）
-  - RULE-SET,ChinaMaxIPNoIPv6,本地直连,no-resolve
+  - RULE-SET,ChinaMaxIP,本地直连,no-resolve
   - GEOIP,CN,本地直连,no-resolve
 
   # 8. 最终兜底（所有未匹配的海外及随机测试域名直接发往代理远端解析，零 DNS 泄露）
