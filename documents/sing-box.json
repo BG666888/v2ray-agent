@@ -67,7 +67,6 @@
         "action": "route",
         "rule_set": [
           "geosite-private",
-          "geosite-cn",
           "geosite-apple-cn"
         ],
         "server": "dns_direct"
@@ -85,6 +84,13 @@
           "geosite-geolocation-!cn"
         ],
         "server": "dns_proxy"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "server": "dns_direct"
       }
     ],
     "strategy": "prefer_ipv4",
@@ -468,8 +474,7 @@
       },
       {
         "rule_set": [
-          "geosite-private",
-          "geosite-cn"
+          "geosite-private"
         ],
         "outbound": "直连"
       },
@@ -484,6 +489,12 @@
           "geosite-geolocation-!cn"
         ],
         "outbound": "默认代理"
+      },
+      {
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "outbound": "直连"
       },
       {
         "action": "resolve",

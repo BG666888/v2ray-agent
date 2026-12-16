@@ -14392,12 +14392,18 @@ dns:
   nameserver:
     - https://1.1.1.1/dns-query#默认代理
     - https://8.8.8.8/dns-query#默认代理
-  # 仅明确属于中国大陆与局域网的域名才使用国内 DoH 解析
+  # 仅明确属于中国大陆与局域网的域名才使用国内 DoH 解析（GlobalDomain 优先于 ChinaDomain，防止 cn 规则集误收海外域名）
   nameserver-policy:
     '+.cn':
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
-    "rule-set:ChinaDomain,PrivateDomain,AppleCN":
+    "rule-set:PrivateDomain,AppleCN":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "rule-set:GlobalDomain":
+      - https://1.1.1.1/dns-query#默认代理
+      - https://8.8.8.8/dns-query#默认代理
+    "rule-set:ChinaDomain":
       - https://223.5.5.5/dns-query
       - https://doh.pub/dns-query
 
@@ -14651,12 +14657,10 @@ rules:
   - RULE-SET,HBO,流媒体
   - RULE-SET,Apple,Apple
 
-  # 5. 大陆域名优先直连（置于 GlobalDomain 之前，确保国内站点 100% 优先直连）
+  # 5. 大陆与海外基础分流（先拦截 .cn 后缀，再让 GlobalDomain 优先于 ChinaDomain，避免 cn 规则集误收 browserleaks 等海外域名导致直连）
   - DOMAIN-SUFFIX,cn,直连
-  - RULE-SET,ChinaDomain,直连
-
-  # 6. 全球海外加速域名
   - RULE-SET,GlobalDomain,默认代理
+  - RULE-SET,ChinaDomain,直连
 
   # 7. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露，且避免重复加载 GEOIP MMDB）
   - RULE-SET,ChinaIP,直连
