@@ -188,7 +188,7 @@ installTLS(){
         restoreNginxState
         return 1
     fi
-    if ! sudo ~/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-256 >/dev/null; then
+    if ! sudo ~/.acme.sh/acme.sh --issue -d "${domain}" --standalone -k ec-384 >/dev/null; then
         echoColor red "证书申请失败，请检查acme日志\n"
         restoreNginxState
         return 1
@@ -226,7 +226,7 @@ init(){
     echoColor green "   5.执行期间请不要重启机器"
     echoColor green "   6.备份文件和证书文件都在/tmp下面，请注意留存"
     echoColor green "   7.如果多次执行则将上次生成备份和生成的证书强制覆盖"
-    echoColor green "   8.证书默认ec-256"
+    echoColor green "   8.证书默认ec-384"
     echoColor green "   9.下个版本会加入通配符证书生成[todo]"
     echoColor green "   10.可以生成多个不同域名的证书[包含子域名]，具体速率请查看[https://letsencrypt.org/zh-cn/docs/rate-limits/]"
     echoColor green "   11.兼容Centos、Ubuntu、Debian"

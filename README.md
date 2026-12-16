@@ -1,7 +1,7 @@
 # v2ray-agent (修改版)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Version: v3.5.42-pr17](https://img.shields.io/badge/Version-v3.5.42--pr17-green.svg)](https://github.com/BG666888/v2ray-agent)
+[![Version: v3.6.2](https://img.shields.io/badge/Version-v3.6.2-green.svg)](https://github.com/BG666888/v2ray-agent)
 
 基于 Bash 的 **Xray-core / sing-box** 多协议一体化管理脚本（基于 `mack-a/v2ray-agent` 进行深度重构、特性增强与交互净化）。
 
@@ -49,26 +49,26 @@ vasma
 
 ```text
 ╭──────────────────────────────────────────────────────────────╮
-│  v2ray-agent (修改版) - v3.5.42-pr17        快捷命令: vasma  │
+│  v2ray-agent (修改版) - v3.6.2              快捷命令: vasma  │
 ╰──────────────────────────────────────────────────────────────╯
   运行核心 : Xray + sing-box [双核运行中]  |  Nginx: 运行中  |  证书: 剩余 85 天(有效)
   已装协议 : Reality+Vision(443) | Hysteria2(UDP:443) | VLESS+Vision(8443)
   Hy2 模式 : 纯 BBR (不限速自适应)
 ────────────────────────────────────────────────────────────────
   [部署与账号]
-    1. 节点部署与重装  (黄金3件套 / 无域名Reality / 完整 / 自定义)
-    2. 账号与订阅管理  (查看节点 / 订阅链接 / 多用户)
+    1. 节点部署与重装  (3件套 / 免域名 / 完整安装 / 自定义)
+    2. 账号与订阅管理  (节点信息 / 订阅链接 / 增删用户)
 
   [协议与网络]
-    3. 协议与端口管理  (全协议改端口 / Reality SNI / Hy2带宽与BBR / TUIC)
-    4. 智能分流与落地  (WARP / IPv6 / Socks5落地 / DNS)
-    5. 站点与证书管理  (SSL证书 / CDN优选 / 伪装站 / 禁BT与黑名单)
+    3. 协议与端口管理  (改端口 / SNI / Hy2带宽 / TUIC)
+    4. 智能分流与落地  (WARP / IPv6 / SOCKS5 / DNS)
+    5. 站点与证书管理  (证书 / CDN / 伪装站 / 黑名单)
 
   [运维与诊断]
-    6. 节点健康自检    (端口实测 / BBR / 证书 / Reality SNI探活)
-    7. 核心与日志管理  (Xray / sing-box 升级 / 切换核心 / 调试日志)
-    8. BBR 与系统调优  (安装原版 BBR+FQ / Swap / DD 脚本)
-    9. 脚本更新与卸载  (同步最新版 / 彻底清理)
+    6. 节点健康自检    (端口连通 / BBR / 证书 / SNI)
+    7. 核心与日志管理  (升级核心 / 切换核心 / 查日志)
+    8. BBR 与系统调优  (原版 BBR+FQ / Swap / DD 脚本)
+    9. 脚本更新与卸载  (更新脚本 / 彻底卸载)
 ────────────────────────────────────────────────────────────────
     0. 退出脚本
 ================================================================
