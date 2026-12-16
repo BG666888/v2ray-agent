@@ -5117,6 +5117,7 @@ removeSingBoxConfig() {
     if [[ -f "${singBoxConfigPath}${tag}.json" ]]; then
         rm "${singBoxConfigPath}${tag}.json"
     fi
+    rm -f "${singBoxConfigPath}${tag}.domains"
 }
 
 # 初始化wireguard出站信息
@@ -9542,7 +9543,7 @@ blacklist() {
         echoContent green " ---> 添加完毕"
 
     elif [[ "${blacklistStatus}" == "3" ]]; then
-        local allowDomainList="googleplay.com,play.google.com,play.googleapis.com,play-lh.googleusercontent.com,play-games.googleusercontent.com,play-fe.googleapis.com,dl.google.com,apple.com,apple-pki,apple-tvplus,apple-update,itunes,icloud,beats,bing.com,microsoft.com,gstatic,xn--ngstr-lra8j.com,googleapis.com,googleapis.cn"
+        local allowDomainList="googleplay.com,play.google.com,play.googleapis.com,play-lh.googleusercontent.com,play-games.googleusercontent.com,play-fe.googleapis.com,dl.google.com,apple.com,apple-pki,apple-tvplus,apple-update,itunes,icloud,beats,bing.com,microsoft.com,gstatic.com,xn--ngstr-lra8j.com,googleapis.com,googleapis.cn"
 
         if [[ "${coreInstallType}" == "1" ]]; then
             unInstallRouting blackhole_out outboundTag || return 1
@@ -14237,14 +14238,14 @@ xrayCoreInstall() {
     installXrayService 7 || return 1
     unInstallSubscribe || return 1
     if [[ -n "${btDomain}" ]]; then
-        echoContent skyBlue "\n进度  11/${totalProgress} : 检测到宝塔面板/1Panel，跳过伪装网站"
+        echoContent skyBlue "\n进度  8/${totalProgress} : 检测到宝塔面板/1Panel，跳过伪装网站"
     else
-        nginxBlog 10
+        nginxBlog 8
     fi
     updateRedirectNginxConf
 
-    reinstallCoreConfig xray all 8 start || return 1
-    installCronTLS 9
+    reinstallCoreConfig xray all 9 start || return 1
+    installCronTLS 10
     # 生成账号
     checkGFWStatue 11
     showAccounts 12
@@ -16565,7 +16566,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.5.42-pr18        快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2              快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
