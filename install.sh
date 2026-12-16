@@ -5207,6 +5207,7 @@ initSingBoxHysteria2Config() {
     "inbounds": [
         {
             "type": "hysteria2",
+            "tag": "hysteria2",
             "listen": "::",
             "listen_port": ${hysteriaPort},
             "users": $(initXrayClients 6),
@@ -6274,6 +6275,7 @@ EOF
     "inbounds": [
         {
             "type": "hysteria2",
+            "tag": "hysteria2",
             "listen": "::",
             "listen_port": ${result[-1]},
             "users": $(initSingBoxClients 6),
@@ -11798,8 +11800,11 @@ socks5OutboundNormalizeSingBox() {
         jq '.route.rules // []' "$guard" >"$work/sb-guard.json" || return 1
     else printf '%s\n' '[]' >"$work/sb-guard.json"; fi
     jq --slurpfile m "$compiled" --slurpfile guard "$work/sb-guard.json" '
-      # Merge may encode a singleton match list as a scalar. Compare both forms equally.
-      def canonical: walk(if type=="array" and length==1 then .[0] else . end);
+      # Merge can flatten singleton lists and omit the default route action.
+      def canonical: walk(
+        if type=="array" and length==1 then .[0]
+        elif type=="object" and has("outbound") and .action=="route" then del(.action)
+        else . end);
       (($m[0].rules+$guard[0])|map(canonical)) as $generated |
       [.route.rules[]? | select((canonical as $r | $generated|index($r))==null)]' \
         "$config" >"$original" || return 1
@@ -12001,13 +12006,16 @@ socks5OutboundModern() {
 
 # Compile copied core directories. Never modify active fragments while validation is pending.
 socks5OutboundStage() {
-    local work=$1 state="$1/state" core dir compiled file modern=true
+    local work=$1 uninstall=${2:-false} state="$1/state" core dir compiled file modern=true
     for core in sing-box xray; do
         [[ "$core" == sing-box ]] && dir="$work/sb" || dir="$work/xr"
         [[ -d "$dir" ]] || continue
         if [[ "$core" == sing-box ]]; then modern=$(socks5OutboundModern) || return 1; fi
         compiled="$work/$core-compiled.json"
         socks5OutboundBuild "$core" "$state" "$modern" >"$compiled" || return 1
+        if [[ "$uninstall" == true ]]; then
+            rm -f "$dir/zz_socks5_outbounds_tail.json" "$dir/zz_socks5_routes.json" || return 1
+        fi
         jq -s '[.[]|.outbounds[]?|select(.type=="block" or .protocol=="blackhole")|.tag]' \
             "$dir/"*.json >"$work/guard-tags.json" || return 1
         socks5OutboundJsonWrite "$compiled" --slurpfile tags "$work/guard-tags.json" '.guard_tags=$tags[0]' || return 1
@@ -12040,19 +12048,23 @@ socks5OutboundStage() {
               all(.route.rule_set[]?; . as $old | all($m[0].rule_sets[]; .tag!=$old.tag or .==$old))' \
                 "$file" >/dev/null || return 1
         done
-        # "tail" is required for Xray to preserve the pre-existing implicit default outbound.
-        jq '{outbounds:.outbounds}' "$compiled" >"$dir/zz_socks5_outbounds_tail.json" || return 1
-        chmod 600 "$dir/zz_socks5_outbounds_tail.json"
-        if ! jq -es 'any(.[]; (.outbounds // []|length)>0 or (.endpoints // []|length)>0)' "$dir/"*.json >/dev/null; then
-            if [[ "$core" == sing-box ]]; then
-                printf '%s\n' '{"outbounds":[{"type":"direct","tag":"socks5_fallback_direct"}]}' >"$dir/zz_socks5_outbounds_tail.json"
-            else
-                printf '%s\n' '{"outbounds":[{"protocol":"freedom","tag":"socks5_fallback_direct"}]}' >"$dir/zz_socks5_outbounds_tail.json"
+        if [[ "$uninstall" == false ]]; then
+            # "tail" is required for Xray to preserve the pre-existing implicit default outbound.
+            jq '{outbounds:.outbounds}' "$compiled" >"$dir/zz_socks5_outbounds_tail.json" || return 1
+            chmod 600 "$dir/zz_socks5_outbounds_tail.json"
+            if ! jq -es 'any(.[]; (.outbounds // []|length)>0 or (.endpoints // []|length)>0)' "$dir/"*.json >/dev/null; then
+                if [[ "$core" == sing-box ]]; then
+                    printf '%s\n' '{"outbounds":[{"type":"direct","tag":"socks5_fallback_direct"}]}' >"$dir/zz_socks5_outbounds_tail.json"
+                else
+                    printf '%s\n' '{"outbounds":[{"protocol":"freedom","tag":"socks5_fallback_direct"}]}' >"$dir/zz_socks5_outbounds_tail.json"
+                fi
             fi
         fi
         if [[ "$core" == sing-box ]]; then
-            jq '{route:{rules:.rules,rule_set:.rule_sets}} |
-              if .route.rule_set==[] then del(.route.rule_set) else . end' "$compiled" >"$dir/zz_socks5_routes.json" || return 1
+            if [[ "$uninstall" == false ]]; then
+                jq '{route:{rules:.rules,rule_set:.rule_sets}} |
+                  if .route.rule_set==[] then del(.route.rule_set) else . end' "$compiled" >"$dir/zz_socks5_routes.json" || return 1
+            fi
             "$s5SBin" merge "$work/sing-box.json" -C "$dir" -D "$s5Root/sing-box/conf" >"$work/check.log" 2>&1 || return 1
             socks5OutboundNormalizeSingBox "$work/sing-box.json" "$compiled" "$work" "$dir/00_socks5_guard.json" || return 1
             "$s5SBin" check -c "$work/sing-box.json" -D "$s5Root/sing-box/conf" >"$work/check.log" 2>&1 || return 1
@@ -12087,45 +12099,56 @@ socks5OutboundSourcesEqual() {
     done
 }
 
-# Every mutation uses the same locked, staged transaction. Rollback restores only files it touched.
+# Stage configuration changes before publishing. Rollback restores only files the transaction touched.
 socks5OutboundTransaction() (
     umask 077
     socks5OutboundPaths
+    local callback=$1 uninstall=false
+    shift
+    [[ "$callback" != socks5OutboundEmpty ]] || uninstall=true
+    mkdir -p "$s5Root" || return 1
+    # Serialize disk writes where flock is available. The directory stays in place during uninstall.
+    if command -v flock >/dev/null 2>&1; then
+        exec 9<"$s5Root" && flock 9 || return 1
+    fi
+    rm -rf -- "$s5State/.lock" || return 1
     mkdir -p "$s5State" || return 1
-    mkdir "$s5State/.lock" 2>/dev/null || {
-        socks5OutboundText '另一个出站操作正在执行' 'Another outbound operation is running' >&2
-        return 1
-    }
-    local work success=false published=false rollbackFailed=false path rel group src dst old core liveState=false
+    local work purge= success=false published=false rollbackFailed=false path rel group src dst old core
     local -a changed=() cores=()
-    work=$(mktemp -d "$s5State/.transaction.XXXXXX") || {
-        rmdir "$s5State/.lock"
-        return 1
-    }
+    work=$(mktemp -d "$s5State/.transaction.XXXXXX") || return 1
     socks5OutboundFinish() {
         local i
         trap - EXIT HUP INT TERM
+        if [[ -n "$purge" && ( "$success" == true || -d "$purge/state" ) ]]; then
+            rm -rf "$purge"
+            return
+        fi
         if [[ "$success" != true && "$published" == true ]]; then
             for ((i = ${#changed[@]} - 1; i >= 0; i--)); do
                 if [[ -f "$work/backup/$i" ]]; then
                     cp -p "$work/backup/$i" "${changed[i]}" || rollbackFailed=true
                 else rm -f "${changed[i]}" || rollbackFailed=true; fi
             done
-            reloadCore transaction "${cores[@]}" || rollbackFailed=true
+            if [[ ${#cores[@]} -gt 0 ]]; then
+                reloadCore transaction "${cores[@]}" 9<&- || rollbackFailed=true
+            fi
             socks5OutboundText '操作失败，已恢复修改前配置' 'Operation failed; previous configuration restored' >&2
         fi
         if [[ "$rollbackFailed" == true ]]; then
             socks5OutboundText "自动恢复失败，备份保留于 $work" "Rollback failed; backup retained at $work" >&2
         else rm -rf "$work"; fi
-        rmdir "$s5State/.lock"
+        [[ -z "$purge" ]] || rmdir "$purge"
     }
     trap socks5OutboundFinish EXIT
     trap 'exit 1' HUP INT TERM
     mkdir -p "$work/state" "$work/before" "$work/backup" "$work/live-state" || return 1
-    [[ ! -f "$s5State/outbounds.json" ]] || liveState=true
-    [[ "$liveState" == false ]] || cp -p "$s5State/"*.json "$work/live-state/" || return 1
-    socks5OutboundLoad "$work/state" || return 1
-    cp -p "$work/state/"*.json "$work/before/" || return 1
+    for path in "$s5State/"*.json; do
+        [[ ! -f "$path" ]] || cp -p "$path" "$work/live-state/" || return 1
+    done
+    if [[ "$uninstall" == false ]]; then
+        socks5OutboundLoad "$work/state" || return 1
+    fi
+    cp -p "$work/state/"*.json "$work/before/" 2>/dev/null || true
     if [[ -x "$s5SBin" && -d "$s5SB" ]]; then
         mkdir "$work/sb" "$work/sb-before" || return 1
         cp -p "$s5SB/"*.json "$work/sb/" || return 1
@@ -12138,19 +12161,22 @@ socks5OutboundTransaction() (
         cp -p "$s5XR/"*.json "$work/xr-before/" || return 1
         cores+=(xray)
     fi
-    [[ ${#cores[@]} -gt 0 ]] || return 1
-    local callback=$1
-    shift
+    [[ ${#cores[@]} -gt 0 || "$uninstall" == true ]] || return 1
     "$callback" "$work/state" "$@" || return 1
     socks5OutboundValidate "$work/state" || return 1
-    socks5OutboundStage "$work" || {
+    local route=null
+    case "$callback" in
+    socks5OutboundEditNode) route=${3:-null} ;;
+    socks5OutboundSaveRoute) route=$1 ;;
+    esac
+    socks5OutboundStage "$work" "$uninstall" || {
         socks5OutboundText '核心配置校验失败，未修改现有配置' 'Core configuration validation failed; live files were not changed' >&2
         return 1
     }
     # Abort if another task changed the inputs during staging.
     [[ ! -d "$work/sb-before" ]] || socks5OutboundSourcesEqual "$s5SB" "$work/sb-before" || return 1
     [[ ! -d "$work/xr-before" ]] || socks5OutboundSourcesEqual "$s5XR" "$work/xr-before" || return 1
-    [[ "$liveState" == false ]] || socks5OutboundSourcesEqual "$s5State" "$work/live-state" || return 1
+    socks5OutboundSourcesEqual "$s5State" "$work/live-state" || return 1
     if jq -e '.version==2' "$work/state/routes.json" >/dev/null; then
         socks5OutboundJsonWrite "$work/state/routes.json" '.rules=.routes | del(.routes)' || return 1
     fi
@@ -12182,22 +12208,40 @@ socks5OutboundTransaction() (
         changed+=("$path")
         # The existing start handler merges live fragments into this file.
     fi
-    reloadCore transaction "${cores[@]}" || return 1
-    local backup
-    backup="$s5State/backup/$(date +%Y%m%d-%H%M%S)-$RANDOM"
-    mkdir -p "$backup" || return 1
-    for path in "$work/backup/"*; do
-        [[ ! -f "$path" ]] || cp -p "$path" "$backup/" || return 1
-    done
-    printf '%s\n' "${changed[@]}" >"$backup/paths"
+    if [[ ${#cores[@]} -gt 0 ]]; then
+        reloadCore transaction "${cores[@]}" 9<&- || return 1
+    fi
+    if [[ "$uninstall" == true ]]; then
+        rm -f "$s5SB/"*.socks5-tmp "$s5XR/"*.socks5-tmp "$s5Root/sing-box/conf/config.json.socks5-tmp" || return 1
+        purge=$(mktemp -d "$s5Root/.socks5-uninstall.XXXXXX") || return 1
+        mv "$s5State" "$purge/state" || return 1
+        success=true
+        rm -rf "$purge" || return 1
+    else
+        local backup
+        backup="$s5State/backup/$(date +%Y%m%d-%H%M%S)-$RANDOM"
+        mkdir -p "$backup" || return 1
+        for path in "$work/backup/"*; do
+            [[ ! -f "$path" ]] || cp -p "$path" "$backup/" || return 1
+        done
+        printf '%s\n' "${changed[@]}" >"$backup/paths" || return 1
+    fi
     success=true
     # Report completion only after publishing and restarting the affected cores.
     local completedCN completedEN
     case "$callback" in
     socks5OutboundEditNode)
         if [[ "${2:-false}" == true ]]; then
-            completedCN='节点修改完成'
-            completedEN='Node update completed'
+            if [[ "$route" != null ]]; then
+                completedCN='落地机和分流规则修改完成'
+                completedEN='Node and route updated'
+            else
+                completedCN='节点修改完成'
+                completedEN='Node update completed'
+            fi
+        elif [[ "$route" != null ]]; then
+            completedCN='落地机和分流规则添加完成'
+            completedEN='Node and route added'
         else
             completedCN='落地机添加完成'
             completedEN='Node added'
@@ -12241,7 +12285,7 @@ socks5OutboundTransaction() (
     *) return 0 ;;
     esac
     echoContent green " ---> $(socks5OutboundText "$completedCN" "$completedEN")"
-    if [[ "$callback" == socks5OutboundEditNode && "${2:-false}" != true ]]; then
+    if [[ "$callback" == socks5OutboundEditNode && "${2:-false}" != true && "$route" == null ]]; then
         echoContent yellow "$(socks5OutboundText '请选择「3.添加规则」启用分流，此处选择的入站和账号会作为规则的默认选项。' 'Select 3.Add route to enable routing. Your inbound and user selections will be used by default.')"
     fi
     echo
@@ -12381,7 +12425,7 @@ socks5OutboundDisplayData() (
             " | "+(if .user_mode=="selected" then (. + {core:.inbound_core}|source)
                      else inbound(.inbound_core;(.inbound_tags // [])) end)+state)}],
         routes: [$rs[0].routes[]|
-          {id:.id,text:((if .legacy_rule!=null then text("已有规则";"Existing rule")
+          {id:.id,outbound_node:.outbound_node,text:((if .legacy_rule!=null then text("已有规则";"Existing rule")
             elif .scope=="all" then text("全部转发";"Forward all traffic")
             elif .scope=="match" or (.user_mode // "all")=="selected" then text("目标匹配";"Match targets")
             else text("目标匹配（所有入站）";"Match targets (all inbounds)") end)+" | "+
@@ -12418,10 +12462,16 @@ socks5OutboundView() {
 # Return a selected snapshot item as JSON. Display goes to stderr for command substitution.
 # Status 2 means back/cancel; default mode uses 0 to restore the original outbound.
 socks5OutboundChooseItem() {
-    local kind=$1 mode=${2:-manage} data items choice row selected
+    local kind=$1 mode=${2:-manage} node=${3:-} data items choice row selected
     data=$(socks5OutboundDisplayData) || return 1
-    items=$(jq -c --arg kind "$kind" --arg mode "$mode" '
-      .[$kind]|if $mode=="enabled" or $mode=="default" then map(select(.enabled)) else . end' <<<"$data") || return 1
+    items=$(jq -c --arg kind "$kind" --arg mode "$mode" --arg node "$node" '
+      .[$kind] |
+      if $mode=="enabled" or $mode=="default" then map(select(.enabled))
+      elif $mode=="node" then map(select(.outbound_node==$node))
+      else . end' <<<"$data") || return 1
+    if [[ "$mode" == node ]] && ! jq -e 'length>0' <<<"$items" >/dev/null; then
+        return 2
+    fi
     echo >&2
     if [[ "$kind" == nodes ]]; then
         echoContent skyBlue "$(socks5OutboundText '落地机:' 'Nodes:')" >&2
@@ -12444,6 +12494,8 @@ socks5OutboundChooseItem() {
     echo >&2
     if [[ "$mode" == default ]]; then
         echoContent yellow "$(socks5OutboundText '0.恢复原默认出站  回车返回' '0.Restore previous default  Enter to go back')" >&2
+    elif [[ "$mode" == node ]]; then
+        echoContent yellow "$(socks5OutboundText '选择要更新入站和账号的规则（0=仅修改落地机，回车返回）' 'Choose a rule to update (0=edit node only, Enter=go back)')" >&2
     elif [[ "$kind" == routes ]] && ! jq -e 'length>0' <<<"$items" >/dev/null; then
         echoContent yellow "$(socks5OutboundText '1.添加规则  0.返回' '1.Add route  0.Back')" >&2
     else
@@ -12455,7 +12507,7 @@ socks5OutboundChooseItem() {
             printf '{"action":"add"}\n'
             return 0
         fi
-        if [[ "$mode" == default && "$choice" == 0 ]]; then
+        if [[ ( "$mode" == default || "$mode" == node ) && "$choice" == 0 ]]; then
             printf '{"id":""}\n'
             return 0
         fi
@@ -12531,6 +12583,7 @@ socks5OutboundMoreMenu() {
         socks5OutboundRead choice '请选择:' 'Select:' || return 0
         case "$choice" in
         1)
+            socks5OutboundRequireInstalled || continue
             socks5OutboundChooseCore || return 1
             if selected=$(socks5OutboundChooseItem nodes default); then
                 :
@@ -12543,7 +12596,8 @@ socks5OutboundMoreMenu() {
             socks5OutboundTransaction socks5OutboundSetDefault "$socks5SelectedCore" "$node" || return 1
             ;;
         2)
-            socks5OutboundRead confirm '卸载全部出站和规则？[y/n]:' 'Remove all outbounds and routes? [y/n]:' || return 0
+            socks5OutboundRead confirm '卸载全部出站并清除规则、备份和残留锁？[y/n]:' \
+                'Uninstall all outbounds and remove rules, backups, and stale locks? [y/n]:' || return 0
             if [[ "$confirm" == y || "$confirm" == Y ]]; then
                 socks5OutboundTransaction socks5OutboundEmpty || return 1
                 return 0
@@ -12617,7 +12671,8 @@ socks5OutboundParseNode() {
 
 socks5OutboundInputNode() {
     echo
-    local name server port user pass='' id=$1 node connection core tags='[]' users defaults='[]' userDefaults='[]' old='null' temp
+    local id=$1 name server port user pass='' node connection core tags users
+    local defaults='[]' userDefaults='[]' old temp routes route=null selected status editing=false
     socks5OutboundRead name '落地机名称:' 'Node name:' || return 1
     while true; do
         socks5OutboundRead server '地址（IPv4/IPv6/域名，或粘贴入站的单行 JSON）:' 'Address (IPv4/IPv6/domain, or paste inbound single-line JSON):' || return 1
@@ -12656,31 +12711,50 @@ socks5OutboundInputNode() {
             rm -rf "$temp"
             return 1
         }
+        routes=$(jq -c --arg id "$id" '[.routes[] | select(.outbound_node==$id)]' "$temp/routes.json") || {
+            rm -rf "$temp"
+            return 1
+        }
         rm -rf "$temp"
+        case "$(jq 'length' <<<"$routes")" in
+        0) ;;
+        1) route=$(jq -c '.[0]' <<<"$routes") || return 1 ;;
+        *)
+            if selected=$(socks5OutboundChooseItem routes node "$id"); then
+                selected=$(jq -er '.id' <<<"$selected") || return 1
+                if [[ -n "$selected" ]]; then
+                    route=$(jq -ec --arg id "$selected" '.[]|select(.id==$id)' <<<"$routes") || return 1
+                fi
+            else
+                status=$?
+                [[ "$status" == 2 ]] && return 0
+                return 1
+            fi
+            ;;
+        esac
         if [[ "$(jq -r '.inbound_core' <<<"$old")" == "$core" ]]; then
             defaults=$(jq -c '.inbound_tags // []' <<<"$old") || return 1
             userDefaults=$(jq -c '.user_refs // []' <<<"$old") || return 1
-        elif [[ "$(jq -r '.user_mode // "all"' <<<"$old")" == selected ]]; then
-            echoContent yellow "$(socks5OutboundText '此落地机已选择默认用户，修改核心前请先在原核心取消用户限制' 'This node has default users; remove them in the original core before switching cores')"
-            return 1
         fi
     fi
     tags=$(socks5OutboundChooseTags "$core" "$defaults") || return 1
     users=$(socks5OutboundChooseUsers "$core" "$tags" "$userDefaults") || return 1
-    local editing=false
     if [[ -n "$id" ]]; then
         editing=true
-    else id="node-$(date +%s)-$RANDOM"; fi
+    else
+        id="node-$(date +%s)-$RANDOM"
+        route=$(socks5OutboundReadRoute "$core" "$id" "$tags" "$users" '' true) || return 1
+    fi
     node=$(jq -n --arg id "$id" --arg name "$name" --arg server "$server" --arg core "$core" --argjson port "$port" \
         --arg user "$user" --arg pass "$pass" --argjson tags "$tags" --argjson users "$users" '
       {id:$id,name:$name,server:$server,server_port:$port,version:"5",username:$user,password:$pass,inbound_tags:$tags,inbound_core:$core,
        core_tags:{"sing-box":("socks5_"+$id),xray:("socks5_"+$id)},enabled:true}+$users') || return 1
     # Existing node tags must remain stable when credentials or display names change.
-    socks5OutboundTransaction socks5OutboundEditNode "$node" "$editing"
+    socks5OutboundTransaction socks5OutboundEditNode "$node" "$editing" "$route"
 }
 
 socks5OutboundEditNode() {
-    local state=$1 node=$2 editing=${3:-false} old
+    local state=$1 node=$2 editing=${3:-false} route=${4:-null} old
     old=$(jq --arg id "$(jq -r '.id' <<<"$node")" 'first(.nodes[]|select(.id==$id)) // null' "$state/outbounds.json") || return 1
     [[ "$editing" == false || "$old" != null ]] || return 1
     if [[ "$old" != null ]]; then
@@ -12690,7 +12764,30 @@ socks5OutboundEditNode() {
     core=$(jq -r '.inbound_core' <<<"$node") || return 1
     defaults=$(jq -cn --argjson node "$node" '{routes:[$node+{core:$node.inbound_core}]}') || return 1
     socks5OutboundCheckUsers "$defaults" "$core" || return 1
-    socks5OutboundSaveNode "$state" "$node"
+    socks5OutboundSaveNode "$state" "$node" || return 1
+    if [[ "$route" == null ]]; then
+        return 0
+    fi
+    if [[ "$editing" == true ]]; then
+        # Keep the selected rule's targets, priority and enabled state.
+        jq -e --argjson route "$route" --argjson node "$node" \
+            'any(.routes[]; .==$route and .outbound_node==$node.id)' "$state/routes.json" >/dev/null || {
+            socks5OutboundText '分流规则已变更，请重新选择后保存' 'The route changed. Select it again before saving.' >&2
+            return 1
+        }
+        route=$(jq -c --argjson node "$node" '
+          .core=$node.inbound_core | .inbound_tags=$node.inbound_tags |
+          .user_mode=$node.user_mode | .user_refs=$node.user_refs |
+          (($node.inbound_tags|length)>0 or $node.user_mode=="selected") as $hasSource |
+          if .scope=="all" then .
+          elif $hasSource then .scope="match"
+          else .scope="target_only" end' <<<"$route") || return 1
+        if jq -e '.scope=="all" and .inbound_tags==[] and .user_mode=="all"' <<<"$route" >/dev/null; then
+            socks5OutboundText '全部转发规则需要选择至少一个入站或账号' 'An all-traffic route requires at least one inbound or account' >&2
+            return 1
+        fi
+    fi
+    socks5OutboundSaveRoute "$state" "$route" "$editing"
 }
 
 socks5OutboundParseTargets() {
@@ -12733,7 +12830,7 @@ socks5OutboundParseTargets() {
 }
 
 socks5OutboundInputRoute() {
-    local id=$1 tags scope targets='' node priority json choice defaults temp selected status old='null' users userDefaults='[]'
+    local id=$1 tags node route defaults temp selected status old='null' users userDefaults='[]' editing=false
     if selected=$(socks5OutboundChooseItem nodes enabled); then
         :
     else
@@ -12776,17 +12873,44 @@ socks5OutboundInputRoute() {
     fi
     rm -rf "$temp"
     if [[ "$old" != null && "$(jq -r '.core' <<<"$old")" == "$socks5SelectedCore" ]]; then
-        defaults=$(jq -c '.inbound_tags' <<<"$old") || return 1
+        defaults=$(jq -c '.inbound_tags // []' <<<"$old") || return 1
     elif [[ "$old" != null && "$userDefaults" != '[]' ]]; then
         echoContent yellow "$(socks5OutboundText '此规则含用户条件，修改核心前请先在原核心取消用户限制' 'This rule has user conditions; remove them in the original core before switching cores')"
         return 1
     fi
     tags=$(socks5OutboundChooseTags "$socks5SelectedCore" "$defaults") || return 1
     users=$(socks5OutboundChooseUsers "$socks5SelectedCore" "$tags" "$userDefaults") || return 1
-    if [[ "$tags" != '[]' || "$(jq -r '.user_mode' <<<"$users")" == selected ]]; then
+    route=$(socks5OutboundReadRoute "$socks5SelectedCore" "$node" "$tags" "$users" "$id") || return 1
+    if [[ -n "$id" ]]; then editing=true; fi
+    socks5OutboundTransaction socks5OutboundSaveRoute "$route" "$editing"
+}
+
+socks5OutboundReadRoute() {
+    local core=$1 node=$2 tags=$3 users=$4 id=$5 addingNode=${6:-false}
+    local scope=target_only choice targets='' priority
+    if jq -en --argjson tags "$tags" --argjson users "$users" \
+        '($tags|length)>0 or $users.user_mode=="selected"' >/dev/null; then
+        scope=match
+    fi
+    if [[ "$addingNode" == true ]]; then
+        if [[ "$scope" == match ]]; then
+            socks5OutboundRead choice '分流范围 [1=全部转发（默认）, 2=目标匹配, 0=仅添加落地机]:' \
+                'Scope [1=all traffic (default), 2=match targets, 0=add node only]:' || return 1
+            choice=${choice:-1}
+        else
+            socks5OutboundRead choice '分流范围 [2=目标匹配（默认）, 0=仅添加落地机]:' \
+                'Scope [2=match targets (default), 0=add node only]:' || return 1
+            choice=${choice:-2}
+        fi
+    elif [[ "$scope" == match ]]; then
         socks5OutboundRead choice '分流范围 [1=全部转发, 2=目标匹配]:' 'Scope [1=all traffic, 2=match targets]:' || return 1
-        case "$choice" in 1) scope=all ;; 2) scope=match ;; *) return 1 ;; esac
-    else scope=target_only; fi
+    else choice=2; fi
+    case "$choice" in
+    1) [[ "$scope" == match ]] || return 1; scope=all ;;
+    2) ;;
+    0) [[ "$addingNode" == true ]] || return 1; printf '%s\n' null; return 0 ;;
+    *) return 1 ;;
+    esac
     if [[ "$scope" != all ]]; then
         socks5OutboundRead targets '域名/geosite:名称/IP/CIDR（逗号分隔）:' 'Domains/geosite:name/IP/CIDR (comma separated):' || return 1
         [[ -n "$targets" ]] || return 1
@@ -12795,15 +12919,11 @@ socks5OutboundInputRoute() {
     priority=${priority:-100}
     [[ "$priority" =~ ^[0-9]{1,7}$ ]] || return 1
     priority=$((10#$priority))
-    targets=$(socks5OutboundParseTargets "$targets" "$socks5SelectedCore") || return 1
-    local editing=false
-    if [[ -n "$id" ]]; then
-        editing=true
-    else id="route-$(date +%s)-$RANDOM"; fi
-    json=$(jq -n --arg id "$id" --arg core "$socks5SelectedCore" --arg scope "$scope" \
+    targets=$(socks5OutboundParseTargets "$targets" "$core") || return 1
+    id=${id:-route-$(date +%s)-$RANDOM}
+    jq -n --arg id "$id" --arg core "$core" --arg scope "$scope" \
         --argjson tags "$tags" --argjson target "$targets" --argjson users "$users" --arg node "$node" --argjson priority "$priority" '
-      {id:$id,core:$core,scope:$scope,inbound_tags:$tags,outbound_node:$node,priority:$priority,enabled:true}+$target+$users') || return 1
-    socks5OutboundTransaction socks5OutboundSaveRoute "$json" "$editing"
+      {id:$id,core:$core,scope:$scope,inbound_tags:$tags,outbound_node:$node,priority:$priority,enabled:true}+$target+$users'
 }
 
 socks5OutboundTestNode() (
@@ -12833,6 +12953,7 @@ socks5OutboundTestNode() (
 
 socks5OutboundRoutingMenu() {
     local choice status
+    socks5OutboundPaths
     while true; do
         echo
         echoContent skyBlue "$(socks5OutboundText ' ---> SOCKS5 出站' 'SOCKS5 outbound')"
@@ -12842,13 +12963,18 @@ socks5OutboundRoutingMenu() {
             echoContent yellow "$(socks5OutboundText '4.节点管理    5.规则管理  6.更多操作' '4.Manage nodes  5.Manage routes  6.More actions')"
         else
             status=$?
-            [[ "$status" == 1 ]] || return 1
-            echoContent yellow "$(socks5OutboundText '1.添加落地机' '1.Add node')"
+            if [[ "$status" == 1 ]]; then
+                echoContent yellow "$(socks5OutboundText '1.添加落地机' '1.Add node')"
+            fi
+            if [[ -d "$s5State" ]]; then
+                echoContent yellow "$(socks5OutboundText '6.更多操作' '6.More actions')"
+            fi
         fi
         echoContent yellow "$(socks5OutboundText '0.返回' '0.Back')"
         socks5OutboundRead choice '请选择:' 'Select:' || return 0
         case "$choice" in
-        2 | 3 | 4 | 5 | 6) socks5OutboundRequireInstalled || continue ;;
+        2 | 3 | 4 | 5) socks5OutboundRequireInstalled || continue ;;
+        6) [[ -d "$s5State" ]] || continue ;;
         esac
         case "$choice" in
         1) socks5OutboundInputNode '' ;;
