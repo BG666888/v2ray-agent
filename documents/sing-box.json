@@ -54,6 +54,14 @@
     ],
     "rules": [
       {
+        "query_type": [
+          "AAAA",
+          "HTTPS",
+          "SVCB"
+        ],
+        "action": "reject"
+      },
+      {
         "action": "route",
         "clash_mode": "direct",
         "server": "dns_direct"
@@ -100,7 +108,7 @@
         "server": "dns_direct"
       }
     ],
-    "strategy": "prefer_ipv4",
+    "strategy": "ipv4_only",
     "final": "dns_proxy"
   },
   "inbounds": [
@@ -108,8 +116,7 @@
       "type": "tun",
       "tag": "tun-in",
       "address": [
-        "172.19.0.1/30",
-        "fdfe:dcba:9876::1/126"
+        "172.19.0.1/30"
       ],
       "auto_route": true,
       "strict_route": true
@@ -380,6 +387,10 @@
         "action": "hijack-dns"
       },
       {
+        "port": 53,
+        "action": "hijack-dns"
+      },
+      {
         "ip_is_private": true,
         "outbound": "direct"
       },
@@ -511,7 +522,7 @@
       {
         "action": "resolve",
         "server": "dns_proxy",
-        "strategy": "prefer_ipv4"
+        "strategy": "ipv4_only"
       },
       {
         "rule_set": [
