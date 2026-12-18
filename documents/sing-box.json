@@ -19,7 +19,8 @@
       "default_mode": "rule"
     },
     "cache_file": {
-      "enabled": true
+      "enabled": true,
+      "store_fakeip": true
     }
   },
   "dns": {
@@ -38,6 +39,11 @@
         "server": "223.5.5.5",
         "server_port": 443,
         "path": "/dns-query"
+      },
+      {
+        "tag": "dns_fakeip",
+        "type": "fakeip",
+        "inet4_range": "198.18.0.0/15"
       },
       {
         "type": "local",
@@ -60,15 +66,34 @@
       },
       {
         "action": "route",
-        "clash_mode": "global",
-        "server": "dns_proxy"
-      },
-      {
-        "action": "route",
         "rule_set": [
           "geosite-private"
         ],
         "server": "local"
+      },
+      {
+        "action": "route",
+        "domain_suffix": [
+          ".arpa",
+          ".lan",
+          ".local",
+          ".ntp.org.cn",
+          ".pool.ntp.org"
+        ],
+        "domain_regex": [
+          "^time\\..+\\.com$",
+          "^ntp\\..+\\.com$"
+        ],
+        "server": "local"
+      },
+      {
+        "action": "route",
+        "clash_mode": "global",
+        "query_type": [
+          "A"
+        ],
+        "server": "dns_fakeip",
+        "rewrite_ttl": 1
       },
       {
         "action": "route",
@@ -90,7 +115,11 @@
         "rule_set": [
           "geosite-geolocation-!cn"
         ],
-        "server": "dns_proxy"
+        "query_type": [
+          "A"
+        ],
+        "server": "dns_fakeip",
+        "rewrite_ttl": 1
       },
       {
         "action": "route",
@@ -98,6 +127,14 @@
           "geosite-cn"
         ],
         "server": "dns_direct"
+      },
+      {
+        "action": "route",
+        "query_type": [
+          "A"
+        ],
+        "server": "dns_fakeip",
+        "rewrite_ttl": 1
       }
     ],
     "strategy": "ipv4_only",
