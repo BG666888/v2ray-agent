@@ -40,14 +40,6 @@
         "path": "/dns-query"
       },
       {
-        "tag": "dns_direct_pub",
-        "type": "https",
-        "server": "doh.pub",
-        "server_port": 443,
-        "path": "/dns-query",
-        "domain_resolver": "local"
-      },
-      {
         "type": "local",
         "tag": "local"
       }
