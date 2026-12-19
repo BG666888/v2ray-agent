@@ -1,7 +1,7 @@
 {
   "log": {
     "disabled": false,
-    "level": "info",
+    "level": "warn",
     "timestamp": true
   },
   "http_clients": [
@@ -12,14 +12,11 @@
   ],
   "experimental": {
     "clash_api": {
-      "external_controller": "127.0.0.1:9090",
-      "external_ui": "metacubexd",
-      "external_ui_download_url": "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip",
-      "external_ui_download_detour": "默认代理",
       "default_mode": "rule"
     },
     "cache_file": {
       "enabled": true,
+      "path": "cache.db",
       "store_fakeip": true
     }
   },
@@ -46,8 +43,8 @@
         "inet4_range": "198.18.0.0/15"
       },
       {
-        "type": "local",
-        "tag": "local"
+        "tag": "local",
+        "type": "local"
       }
     ],
     "rules": [
@@ -57,12 +54,8 @@
           "HTTPS",
           "SVCB"
         ],
-        "action": "reject"
-      },
-      {
-        "action": "route",
-        "clash_mode": "direct",
-        "server": "dns_direct"
+        "action": "predefined",
+        "rcode": "NOERROR"
       },
       {
         "action": "route",
@@ -76,15 +69,53 @@
         "domain_suffix": [
           ".arpa",
           ".lan",
-          ".local",
+          ".local"
+        ],
+        "server": "local"
+      },
+      {
+        "action": "route",
+        "domain_suffix": [
           ".ntp.org.cn",
           ".pool.ntp.org"
         ],
+        "server": "dns_direct"
+      },
+      {
+        "action": "route",
         "domain_regex": [
           "^time\\..+\\.com$",
           "^ntp\\..+\\.com$"
         ],
-        "server": "local"
+        "server": "dns_direct"
+      },
+      {
+        "action": "route",
+        "clash_mode": "direct",
+        "server": "dns_direct"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "rule_set": [
+              "geosite-category-ads"
+            ]
+          },
+          {
+            "domain_regex": [
+              "(^|\\.)stun[0-9-]*\\."
+            ]
+          },
+          {
+            "domain_keyword": [
+              "httpdns"
+            ]
+          }
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
       },
       {
         "action": "route",
@@ -98,10 +129,40 @@
       {
         "action": "route",
         "rule_set": [
+          "geosite-category-ai-!cn",
+          "geosite-telegram",
+          "geosite-youtube",
+          "geosite-google",
+          "geosite-tiktok",
+          "geosite-netflix",
+          "geosite-disney",
+          "geosite-spotify",
+          "geosite-hbo"
+        ],
+        "query_type": [
+          "A"
+        ],
+        "server": "dns_fakeip",
+        "rewrite_ttl": 1
+      },
+      {
+        "action": "route",
+        "rule_set": [
           "geosite-apple-cn",
           "geosite-microsoft@cn"
         ],
         "server": "dns_direct"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "geosite-apple"
+        ],
+        "query_type": [
+          "A"
+        ],
+        "server": "dns_fakeip",
+        "rewrite_ttl": 1
       },
       {
         "action": "route",
@@ -138,6 +199,7 @@
       }
     ],
     "strategy": "ipv4_only",
+    "independent_cache": true,
     "final": "dns_proxy"
   },
   "inbounds": [
@@ -145,17 +207,21 @@
       "type": "tun",
       "tag": "tun-in",
       "address": [
-        "172.19.0.1/30"
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
       ],
       "auto_route": true,
-      "strict_route": true
+      "strict_route": true,
+      "route_exclude_address": [
+        "100.64.0.0/10",
+        "fd7a:115c:a1e0::/48"
+      ]
     },
     {
       "type": "mixed",
       "tag": "mixed-in",
       "listen": "127.0.0.1",
-      "listen_port": 1082,
-      "users": []
+      "listen_port": 1082
     }
   ],
   "outbounds": [
@@ -234,11 +300,11 @@
       "type": "selector",
       "tag": "Apple",
       "outbounds": [
-        "direct",
         "默认代理",
-        "手动切换"
+        "手动切换",
+        "direct"
       ],
-      "default": "direct"
+      "default": "默认代理"
     },
     {
       "type": "selector",
@@ -256,7 +322,7 @@
   ],
   "route": {
     "default_http_client": "rule_set_http",
-    "default_domain_resolver": "local",
+    "default_domain_resolver": "dns_direct",
     "rule_set": [
       {
         "tag": "geosite-category-ads",
@@ -392,13 +458,6 @@
         "update_interval": "1d"
       },
       {
-        "tag": "geoip-private",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/private.srs",
-        "update_interval": "1d"
-      },
-      {
         "tag": "geoip-cn",
         "type": "remote",
         "format": "binary",
@@ -409,7 +468,7 @@
     "rules": [
       {
         "action": "sniff",
-        "timeout": "1s"
+        "timeout": "300ms"
       },
       {
         "protocol": "dns",
@@ -424,8 +483,34 @@
         "outbound": "direct"
       },
       {
-        "clash_mode": "global",
-        "outbound": "默认代理"
+        "ip_cidr": [
+          "169.254.0.0/16",
+          "fe80::/10"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "rule_set": [
+          "geosite-private"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          ".arpa",
+          ".lan",
+          ".local"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "network": [
+          "udp"
+        ],
+        "port": [
+          123
+        ],
+        "outbound": "direct"
       },
       {
         "clash_mode": "direct",
@@ -441,7 +526,9 @@
             ]
           },
           {
-            "domain_regex": "^stun\\..+"
+            "domain_regex": [
+              "(^|\\.)stun[0-9-]*\\."
+            ]
           },
           {
             "domain_keyword": [
@@ -467,11 +554,73 @@
             "port_range": [
               "19302:19309"
             ]
+          },
+          {
+            "ip_version": 6
           }
         ],
         "action": "reject",
         "method": "default",
         "no_drop": false
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {
+            "type": "logical",
+            "mode": "or",
+            "rules": [
+              {
+                "protocol": "quic"
+              },
+              {
+                "network": [
+                  "udp"
+                ],
+                "port": [
+                  443
+                ]
+              }
+            ]
+          },
+          {
+            "type": "logical",
+            "mode": "or",
+            "rules": [
+              {
+                "clash_mode": "global"
+              },
+              {
+                "type": "logical",
+                "mode": "or",
+                "invert": true,
+                "rules": [
+                  {
+                    "rule_set": [
+                      "geosite-apple-cn",
+                      "geosite-microsoft@cn",
+                      "geosite-private",
+                      "geosite-cn"
+                    ]
+                  },
+                  {
+                    "domain_suffix": [
+                      ".cn"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "action": "reject",
+        "method": "default",
+        "no_drop": false
+      },
+      {
+        "clash_mode": "global",
+        "outbound": "默认代理"
       },
       {
         "rule_set": [
@@ -481,7 +630,8 @@
       },
       {
         "rule_set": [
-          "geosite-telegram"
+          "geosite-telegram",
+          "geoip-telegram"
         ],
         "outbound": "Telegram"
       },
@@ -493,7 +643,8 @@
       },
       {
         "rule_set": [
-          "geosite-google"
+          "geosite-google",
+          "geoip-google"
         ],
         "outbound": "Google"
       },
@@ -506,6 +657,7 @@
       {
         "rule_set": [
           "geosite-netflix",
+          "geoip-netflix",
           "geosite-disney",
           "geosite-spotify",
           "geosite-hbo"
@@ -514,21 +666,16 @@
       },
       {
         "rule_set": [
-          "geosite-apple"
-        ],
-        "outbound": "Apple"
-      },
-      {
-        "rule_set": [
+          "geosite-apple-cn",
           "geosite-microsoft@cn"
         ],
         "outbound": "直连"
       },
       {
         "rule_set": [
-          "geosite-private"
+          "geosite-apple"
         ],
-        "outbound": "直连"
+        "outbound": "Apple"
       },
       {
         "domain_suffix": [
@@ -555,25 +702,6 @@
       },
       {
         "rule_set": [
-          "geoip-telegram"
-        ],
-        "outbound": "Telegram"
-      },
-      {
-        "rule_set": [
-          "geoip-google"
-        ],
-        "outbound": "Google"
-      },
-      {
-        "rule_set": [
-          "geoip-netflix"
-        ],
-        "outbound": "流媒体"
-      },
-      {
-        "rule_set": [
-          "geoip-private",
           "geoip-cn"
         ],
         "outbound": "直连"
