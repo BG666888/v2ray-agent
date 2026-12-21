@@ -715,7 +715,8 @@
       {
         "action": "resolve",
         "server": "dns_proxy",
-        "strategy": "ipv4_only"
+        "strategy": "ipv4_only",
+        "route_only": true
       },
       {
         "rule_set": [
