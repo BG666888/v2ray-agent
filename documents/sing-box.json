@@ -7,7 +7,7 @@
   "http_clients": [
     {
       "tag": "rule_set_http",
-      "detour": "直连"
+      "detour": "国内直连"
     }
   ],
   "experimental": {
@@ -72,6 +72,21 @@
           ".local"
         ],
         "server": "local"
+      },
+      {
+        "action": "route",
+        "domain": [
+          "localhost.ptlogin2.qq.com"
+        ],
+        "server": "local"
+      },
+      {
+        "action": "route",
+        "domain_suffix": [
+          "msftncsi.com",
+          "msftconnecttest.com"
+        ],
+        "server": "dns_direct"
       },
       {
         "action": "route",
@@ -303,11 +318,21 @@
     },
     {
       "type": "selector",
-      "tag": "直连",
+      "tag": "国内直连",
       "outbounds": [
         "direct"
       ],
       "default": "direct"
+    },
+    {
+      "type": "selector",
+      "tag": "漏网之鱼",
+      "outbounds": [
+        "默认代理",
+        "手动切换",
+        "direct"
+      ],
+      "default": "默认代理"
     },
     {
       "tag": "direct",
@@ -469,13 +494,6 @@
         "outbound": "direct"
       },
       {
-        "ip_cidr": [
-          "169.254.0.0/16",
-          "fe80::/10"
-        ],
-        "outbound": "direct"
-      },
-      {
         "action": "sniff",
         "timeout": "300ms"
       },
@@ -508,7 +526,7 @@
       },
       {
         "clash_mode": "direct",
-        "outbound": "直连"
+        "outbound": "国内直连"
       },
       {
         "type": "logical",
@@ -668,7 +686,7 @@
           "geosite-apple-cn",
           "geosite-microsoft@cn"
         ],
-        "outbound": "直连"
+        "outbound": "国内直连"
       },
       {
         "rule_set": [
@@ -680,7 +698,7 @@
         "domain_suffix": [
           ".cn"
         ],
-        "outbound": "直连"
+        "outbound": "国内直连"
       },
       {
         "rule_set": [
@@ -692,7 +710,7 @@
         "rule_set": [
           "geosite-cn"
         ],
-        "outbound": "直连"
+        "outbound": "国内直连"
       },
       {
         "action": "resolve",
@@ -703,10 +721,10 @@
         "rule_set": [
           "geoip-cn"
         ],
-        "outbound": "直连"
+        "outbound": "国内直连"
       }
     ],
-    "final": "默认代理",
+    "final": "漏网之鱼",
     "auto_detect_interface": true
   }
 }

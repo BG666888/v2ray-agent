@@ -14831,7 +14831,7 @@ subscribe() (
                     jq --slurpfile nodes "/etc/v2ray-agent/subscribe_local/sing-box/${email}" '
                       ($nodes[0] | map(.tag)) as $tags |
                       del(.inbounds[]?.stack) |
-                      .outbounds |= (map(if has("outbounds") and .tag != "直连" then .outbounds = (.outbounds + ($tags - .outbounds)) else . end) + ($nodes[0] | unique_by(.tag)))' \
+                      .outbounds |= (map(if has("outbounds") and .tag != "直连" and .tag != "国内直连" then .outbounds = (.outbounds + ($tags - .outbounds)) else . end) + ($nodes[0] | unique_by(.tag)))' \
                         "${subscribePublishPath}/sing-box/${emailMd5}_download" >"${subscribePublishPath}/sing-box/${emailMd5}_tmp" &&
                         jq -e 'type == "object" and (.outbounds | type == "array") and ((.outbounds | map(.tag) | length) == (.outbounds | map(.tag) | unique | length))' "${subscribePublishPath}/sing-box/${emailMd5}_tmp" >/dev/null 2>&1 || {
                         echoContent red " ---> 生成的 sing-box 订阅配置校验失败"
@@ -16066,7 +16066,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr3          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr4          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
