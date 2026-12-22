@@ -5104,10 +5104,18 @@ migrateSingBoxConfigs() {
     local rfile
     for rfile in "${singBoxConfigDir}/"*.json; do
         [[ -f "${rfile}" ]] || continue
-        # 1. 删除已废弃的 type: "block" 出站配置片段
+        # 1. 移除已废弃的 type: "block" 出站，仅在清理后无有效配置时删除整个片段
         if jq -e 'any(.outbounds[]?; .type == "block")' "${rfile}" >/dev/null 2>&1; then
-            rm -f "${rfile}"
-            continue
+            if jq 'if (.outbounds | type) == "array" then .outbounds |= map(select(.type != "block")) | if (.outbounds | length) == 0 then del(.outbounds) else . end else . end' "${rfile}" >"${rfile}.tmp"; then
+                mv -f "${rfile}.tmp" "${rfile}"
+                if jq -e 'length == 0' "${rfile}" >/dev/null 2>&1; then
+                    rm -f "${rfile}"
+                    continue
+                fi
+            else
+                rm -f "${rfile}.tmp"
+                continue
+            fi
         fi
         # 2. 将旧路由规则中的 block outbound 转换为现代标准 action: "reject"
         if jq -e 'any(.route.rules[]?; ((.outbound // "") | test("block")) and ((.action // "") != "reject"))' "${rfile}" >/dev/null 2>&1; then
@@ -14829,7 +14837,7 @@ subscribe() (
                     fi
 
                     jq --slurpfile nodes "/etc/v2ray-agent/subscribe_local/sing-box/${email}" '
-                      ($nodes[0] | map(.tag)) as $tags |
+                      ($nodes[0] | map(.tag) | unique) as $tags |
                       del(.inbounds[]?.stack) |
                       .outbounds |= (map(if has("outbounds") and .tag != "直连" and .tag != "国内直连" then .outbounds = (.outbounds + ($tags - .outbounds)) else . end) + ($nodes[0] | unique_by(.tag)))' \
                         "${subscribePublishPath}/sing-box/${emailMd5}_download" >"${subscribePublishPath}/sing-box/${emailMd5}_tmp" &&
@@ -16066,7 +16074,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr4          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr5          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress

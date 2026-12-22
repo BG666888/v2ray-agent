@@ -1,13 +1,13 @@
 {
   "log": {
-    "disabled": false,
     "level": "warn",
     "timestamp": true
   },
   "http_clients": [
     {
       "tag": "rule_set_http",
-      "detour": "国内直连"
+      "detour": "默认代理",
+      "domain_resolver": "dns_proxy"
     }
   ],
   "experimental": {
@@ -17,7 +17,8 @@
     "cache_file": {
       "enabled": true,
       "path": "cache.db",
-      "store_fakeip": true
+      "store_fakeip": true,
+      "store_dns": true
     }
   },
   "dns": {
@@ -26,16 +27,12 @@
         "tag": "dns_proxy",
         "type": "https",
         "server": "1.1.1.1",
-        "server_port": 443,
-        "detour": "默认代理",
-        "path": "/dns-query"
+        "detour": "默认代理"
       },
       {
         "tag": "dns_direct",
         "type": "https",
-        "server": "223.5.5.5",
-        "server_port": 443,
-        "path": "/dns-query"
+        "server": "223.5.5.5"
       },
       {
         "tag": "dns_fakeip",
@@ -49,15 +46,6 @@
     ],
     "rules": [
       {
-        "query_type": [
-          "AAAA",
-          "HTTPS",
-          "SVCB"
-        ],
-        "action": "predefined",
-        "rcode": "NOERROR"
-      },
-      {
         "action": "route",
         "rule_set": [
           "geosite-private"
@@ -65,12 +53,28 @@
         "server": "local"
       },
       {
-        "action": "route",
-        "domain_suffix": [
-          ".arpa",
-          ".lan",
-          ".local"
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "domain_suffix": [
+              ".lan",
+              ".local",
+              ".home.arpa",
+              "10.in-addr.arpa",
+              "127.in-addr.arpa",
+              "168.192.in-addr.arpa",
+              "254.169.in-addr.arpa",
+              "ip6.arpa"
+            ]
+          },
+          {
+            "domain_regex": [
+              "(^|\\.)(1[6-9]|2[0-9]|3[0-1])\\.172\\.in-addr\\.arpa$"
+            ]
+          }
         ],
+        "action": "route",
         "server": "local"
       },
       {
@@ -89,25 +93,45 @@
         "server": "dns_direct"
       },
       {
-        "action": "route",
-        "domain_suffix": [
-          "ntp.org.cn",
-          "pool.ntp.org"
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "domain": [
+              "time.windows.com",
+              "time.apple.com",
+              "time.asia.apple.com",
+              "time.nist.gov",
+              "ntp.aliyun.com",
+              "ntp1.aliyun.com",
+              "ntp.tencent.com",
+              "ntp1.tencent.com",
+              "time.ustc.edu.cn"
+            ]
+          },
+          {
+            "domain_suffix": [
+              "ntp.org.cn",
+              "pool.ntp.org"
+            ]
+          }
         ],
-        "server": "dns_direct"
-      },
-      {
         "action": "route",
-        "domain_regex": [
-          "^time\\..+\\.com$",
-          "^ntp\\..+\\.com$"
-        ],
         "server": "dns_direct"
       },
       {
         "action": "route",
         "clash_mode": "direct",
         "server": "dns_direct"
+      },
+      {
+        "query_type": [
+          "AAAA",
+          "HTTPS",
+          "SVCB"
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
       },
       {
         "type": "logical",
@@ -120,12 +144,23 @@
           },
           {
             "domain_regex": [
-              "(^|\\.)stun[0-9-]*\\."
+              "(^|\\.)(stun|turn|coturn)[0-9-]*\\."
             ]
           },
           {
             "domain_keyword": [
               "httpdns"
+            ]
+          },
+          {
+            "domain": [
+              "dns.alidns.com",
+              "doh.pub",
+              "dot.pub",
+              "dns.pub",
+              "dns.qq.com",
+              "doh.360.cn",
+              "dot.360.cn"
             ]
           }
         ],
@@ -140,6 +175,11 @@
         ],
         "server": "dns_fakeip",
         "rewrite_ttl": 1
+      },
+      {
+        "action": "route",
+        "clash_mode": "global",
+        "server": "dns_proxy"
       },
       {
         "action": "route",
@@ -214,6 +254,12 @@
       }
     ],
     "strategy": "ipv4_only",
+    "cache_capacity": 2048,
+    "timeout": "5s",
+    "optimistic": {
+      "enabled": true,
+      "timeout": "30m"
+    },
     "final": "dns_proxy"
   },
   "inbounds": [
@@ -224,6 +270,7 @@
         "172.19.0.1/30",
         "fdfe:dcba:9876::1/126"
       ],
+      "mtu": 1400,
       "auto_route": true,
       "strict_route": true,
       "route_exclude_address": [
@@ -245,12 +292,14 @@
       "outbounds": [
         "手动切换"
       ],
-      "default": "手动切换"
+      "default": "手动切换",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
       "tag": "手动切换",
-      "outbounds": []
+      "outbounds": [],
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -259,7 +308,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -268,7 +318,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -277,7 +328,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -286,7 +338,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -295,7 +348,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -304,7 +358,8 @@
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -314,7 +369,8 @@
         "手动切换",
         "direct"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "type": "selector",
@@ -347,141 +403,141 @@
         "tag": "geosite-category-ads",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ads.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-category-ai-!cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/category-ai-!cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-telegram",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/telegram.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geoip-telegram",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/telegram.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-youtube",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/youtube.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-google",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/google.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geoip-google",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/google.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/google.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-tiktok",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/tiktok.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-netflix",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/netflix.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geoip-netflix",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/netflix.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/netflix.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-disney",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/disney.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/disney.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-spotify",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/spotify.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-hbo",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/hbo.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hbo.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-apple-cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple-cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-cn.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-apple",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/apple.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-microsoft@cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/microsoft@cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft@cn.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-geolocation-!cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/geolocation-!cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-private",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/private.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geosite-cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+        "update_interval": "3d"
       },
       {
         "tag": "geoip-cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geoip/cn.srs",
-        "update_interval": "1d"
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+        "update_interval": "3d"
       }
     ],
     "rules": [
@@ -495,7 +551,7 @@
       },
       {
         "action": "sniff",
-        "timeout": "300ms"
+        "timeout": "150ms"
       },
       {
         "protocol": "dns",
@@ -509,9 +565,9 @@
       },
       {
         "domain_suffix": [
-          ".arpa",
           ".lan",
-          ".local"
+          ".local",
+          ".home.arpa"
         ],
         "outbound": "direct"
       },
@@ -521,6 +577,13 @@
         ],
         "port": [
           123
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          "msftncsi.com",
+          "msftconnecttest.com"
         ],
         "outbound": "direct"
       },
@@ -539,7 +602,7 @@
           },
           {
             "domain_regex": [
-              "(^|\\.)stun[0-9-]*\\."
+              "(^|\\.)(stun|turn|coturn)[0-9-]*\\."
             ]
           },
           {
@@ -548,12 +611,34 @@
             ]
           },
           {
+            "domain": [
+              "dns.alidns.com",
+              "doh.pub",
+              "dot.pub",
+              "dns.pub",
+              "dns.qq.com",
+              "doh.360.cn",
+              "dot.360.cn"
+            ]
+          },
+          {
+            "ip_cidr": [
+              "223.5.5.5/32",
+              "223.6.6.6/32",
+              "119.29.29.29/32",
+              "119.28.28.28/32",
+              "114.114.114.114/32",
+              "180.76.76.76/32"
+            ],
+            "port": [
+              80,
+              443
+            ]
+          },
+          {
             "protocol": "stun"
           },
           {
-            "network": [
-              "udp"
-            ],
             "port": [
               3478,
               5349
@@ -576,9 +661,7 @@
             "ip_version": 6
           }
         ],
-        "action": "reject",
-        "method": "default",
-        "no_drop": false
+        "action": "reject"
       },
       {
         "type": "logical",
@@ -631,9 +714,7 @@
             ]
           }
         ],
-        "action": "reject",
-        "method": "default",
-        "no_drop": false
+        "action": "reject"
       },
       {
         "clash_mode": "global",
@@ -716,7 +797,9 @@
         "action": "resolve",
         "server": "dns_proxy",
         "strategy": "ipv4_only",
-        "route_only": true
+        "route_only": true,
+        "timeout": "3s",
+        "disable_optimistic_cache": true
       },
       {
         "rule_set": [
