@@ -46,6 +46,25 @@
     ],
     "rules": [
       {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {
+            "query_type": [
+              "AAAA",
+              "HTTPS",
+              "SVCB"
+            ]
+          },
+          {
+            "clash_mode": "direct",
+            "invert": true
+          }
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+      {
         "action": "route",
         "rule_set": [
           "geosite-private"
@@ -90,7 +109,8 @@
           "msftncsi.com",
           "msftconnecttest.com"
         ],
-        "server": "dns_direct"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "type": "logical",
@@ -117,21 +137,14 @@
           }
         ],
         "action": "route",
-        "server": "dns_direct"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "action": "route",
         "clash_mode": "direct",
-        "server": "dns_direct"
-      },
-      {
-        "query_type": [
-          "AAAA",
-          "HTTPS",
-          "SVCB"
-        ],
-        "action": "predefined",
-        "rcode": "NOERROR"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "type": "logical",
@@ -179,7 +192,8 @@
       {
         "action": "route",
         "clash_mode": "global",
-        "server": "dns_proxy"
+        "server": "dns_proxy",
+        "remove_client_subnet": true
       },
       {
         "action": "route",
@@ -206,7 +220,8 @@
           "geosite-apple-cn",
           "geosite-microsoft@cn"
         ],
-        "server": "dns_direct"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "action": "route",
@@ -224,7 +239,8 @@
         "domain_suffix": [
           ".cn"
         ],
-        "server": "dns_direct"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "action": "route",
@@ -242,7 +258,8 @@
         "rule_set": [
           "geosite-cn"
         ],
-        "server": "dns_direct"
+        "server": "dns_direct",
+        "remove_client_subnet": true
       },
       {
         "action": "route",
@@ -251,6 +268,11 @@
         ],
         "server": "dns_fakeip",
         "rewrite_ttl": 1
+      },
+      {
+        "action": "route",
+        "server": "dns_proxy",
+        "remove_client_subnet": true
       }
     ],
     "strategy": "ipv4_only",
