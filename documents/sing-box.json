@@ -80,17 +80,12 @@
               ".lan",
               ".local",
               ".home.arpa",
-              "10.in-addr.arpa",
-              "127.in-addr.arpa",
-              "168.192.in-addr.arpa",
-              "254.169.in-addr.arpa",
               "ip6.arpa"
             ]
           },
           {
-            "domain_regex": [
-              "(^|\\.)(1[6-9]|2[0-9]|3[0-1])\\.172\\.in-addr\\.arpa$"
-            ]
+            "ip_is_private": true,
+            "ip_match_ptr": true
           }
         ],
         "action": "route",
@@ -105,9 +100,8 @@
       },
       {
         "action": "route",
-        "domain_suffix": [
-          "msftncsi.com",
-          "msftconnecttest.com"
+        "rule_set": [
+          "geosite-connectivity-check"
         ],
         "server": "dns_direct",
         "remove_client_subnet": true
@@ -152,7 +146,8 @@
         "rules": [
           {
             "rule_set": [
-              "geosite-category-ads"
+              "geosite-category-ads",
+              "geosite-httpdns"
             ]
           },
           {
@@ -198,15 +193,9 @@
       {
         "action": "route",
         "rule_set": [
-          "geosite-category-ai-!cn",
-          "geosite-telegram",
           "geosite-youtube",
           "geosite-google",
-          "geosite-tiktok",
-          "geosite-netflix",
-          "geosite-disney",
-          "geosite-spotify",
-          "geosite-hbo"
+          "geosite-tiktok"
         ],
         "query_type": [
           "A"
@@ -217,7 +206,7 @@
       {
         "action": "route",
         "rule_set": [
-          "geosite-apple-cn",
+          "geosite-apple@cn",
           "geosite-microsoft@cn"
         ],
         "server": "dns_direct",
@@ -325,26 +314,6 @@
     },
     {
       "type": "selector",
-      "tag": "AI",
-      "outbounds": [
-        "默认代理",
-        "手动切换"
-      ],
-      "default": "默认代理",
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
-      "tag": "Telegram",
-      "outbounds": [
-        "默认代理",
-        "手动切换"
-      ],
-      "default": "默认代理",
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
       "tag": "YouTube",
       "outbounds": [
         "默认代理",
@@ -375,23 +344,13 @@
     },
     {
       "type": "selector",
-      "tag": "流媒体",
+      "tag": "Apple",
       "outbounds": [
+        "direct",
         "默认代理",
         "手动切换"
       ],
-      "default": "默认代理",
-      "interrupt_exist_connections": true
-    },
-    {
-      "type": "selector",
-      "tag": "Apple",
-      "outbounds": [
-        "默认代理",
-        "手动切换",
-        "direct"
-      ],
-      "default": "默认代理",
+      "default": "direct",
       "interrupt_exist_connections": true
     },
     {
@@ -410,7 +369,8 @@
         "手动切换",
         "direct"
       ],
-      "default": "默认代理"
+      "default": "默认代理",
+      "interrupt_exist_connections": true
     },
     {
       "tag": "direct",
@@ -422,143 +382,108 @@
     "default_domain_resolver": "dns_direct",
     "rule_set": [
       {
+        "tag": "geosite-private",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/private.srs",
+        "update_interval": "3d"
+      },
+      {
+        "tag": "geosite-connectivity-check",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/connectivity-check.srs",
+        "update_interval": "3d"
+      },
+      {
         "tag": "geosite-category-ads",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/category-ads.srs",
         "update_interval": "3d"
       },
       {
-        "tag": "geosite-category-ai-!cn",
+        "tag": "geosite-httpdns",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-telegram",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geoip-telegram",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/httpdns.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-youtube",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/youtube.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-google",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/google.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geoip-google",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/google.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geoip/google.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-tiktok",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/tiktok.srs",
         "update_interval": "3d"
       },
       {
-        "tag": "geosite-netflix",
+        "tag": "geoip-tiktok",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geoip/tiktok.srs",
         "update_interval": "3d"
       },
       {
-        "tag": "geoip-netflix",
+        "tag": "geosite-apple@cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/netflix.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-disney",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/disney.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-spotify",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/spotify.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-hbo",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/hbo.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-apple-cn",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-cn.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/apple@cn.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-apple",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/apple.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-microsoft@cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft@cn.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/microsoft@cn.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-geolocation-!cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs",
-        "update_interval": "3d"
-      },
-      {
-        "tag": "geosite-private",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/geolocation-!cn.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geosite-cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geosite/cn.srs",
         "update_interval": "3d"
       },
       {
         "tag": "geoip-cn",
         "type": "remote",
         "format": "binary",
-        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+        "url": "https://raw.githubusercontent.com/appshubcc/bett-rules/sing/geo/geoip/cn.srs",
         "update_interval": "3d"
       }
     ],
@@ -573,7 +498,7 @@
       },
       {
         "action": "sniff",
-        "timeout": "150ms"
+        "timeout": "100ms"
       },
       {
         "protocol": "dns",
@@ -603,9 +528,8 @@
         "outbound": "direct"
       },
       {
-        "domain_suffix": [
-          "msftncsi.com",
-          "msftconnecttest.com"
+        "rule_set": [
+          "geosite-connectivity-check"
         ],
         "outbound": "direct"
       },
@@ -619,7 +543,8 @@
         "rules": [
           {
             "rule_set": [
-              "geosite-category-ads"
+              "geosite-category-ads",
+              "geosite-httpdns"
             ]
           },
           {
@@ -720,7 +645,7 @@
                 "rules": [
                   {
                     "rule_set": [
-                      "geosite-apple-cn",
+                      "geosite-apple@cn",
                       "geosite-microsoft@cn",
                       "geosite-cn",
                       "geoip-cn"
@@ -744,19 +669,6 @@
       },
       {
         "rule_set": [
-          "geosite-category-ai-!cn"
-        ],
-        "outbound": "AI"
-      },
-      {
-        "rule_set": [
-          "geosite-telegram",
-          "geoip-telegram"
-        ],
-        "outbound": "Telegram"
-      },
-      {
-        "rule_set": [
           "geosite-youtube"
         ],
         "outbound": "YouTube"
@@ -770,23 +682,14 @@
       },
       {
         "rule_set": [
-          "geosite-tiktok"
+          "geosite-tiktok",
+          "geoip-tiktok"
         ],
         "outbound": "TikTok"
       },
       {
         "rule_set": [
-          "geosite-netflix",
-          "geoip-netflix",
-          "geosite-disney",
-          "geosite-spotify",
-          "geosite-hbo"
-        ],
-        "outbound": "流媒体"
-      },
-      {
-        "rule_set": [
-          "geosite-apple-cn",
+          "geosite-apple@cn",
           "geosite-microsoft@cn"
         ],
         "outbound": "国内直连"

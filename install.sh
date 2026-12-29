@@ -4730,15 +4730,6 @@ migrateSingBoxBlocks() {
     done
 }
 
-# 移除sing-box route rule
-removeSingBoxRouteRule() {
-    local outboundTag=$1
-    if [[ -f "${singBoxConfigPath}${outboundTag}_route.json" ]]; then
-        jqUpdateJsonFile "${singBoxConfigPath}${outboundTag}_route.json" --arg tag "${outboundTag}" 'del(.route.rules[] | select((.outbound == $tag) or (.action == "reject" and ($tag | test("block"))) or (.action == "resolve" and ($tag | startswith("wireguard_endpoints_")))))' || return 1
-    fi
-    rm -f "${singBoxConfigPath}${outboundTag}_route.domains"
-}
-
 # 添加sing-box出站
 addSingBoxOutbound() {
     local tag=$1
@@ -10067,29 +10058,6 @@ addWireGuardRoute() {
     fi
 }
 
-# 卸载wireGuard
-unInstallWireGuard() {
-    local type=$1
-    if [[ "${coreInstallType}" == "1" ]]; then
-
-        if [[ "${type}" == "IPv4" ]]; then
-            if [[ ! -f "${configPath}wireguard_out_IPv6.json" ]]; then
-                rm -rf /etc/v2ray-agent/warp/config >/dev/null 2>&1
-            fi
-        elif [[ "${type}" == "IPv6" ]]; then
-            if [[ ! -f "${configPath}wireguard_out_IPv4.json" ]]; then
-                rm -rf /etc/v2ray-agent/warp/config >/dev/null 2>&1
-            fi
-        fi
-    fi
-
-    if [[ -n "${singBoxConfigPath}" ]]; then
-        if [[ ! -f "${singBoxConfigPath}wireguard_endpoints_IPv6_route.json" && ! -f "${singBoxConfigPath}wireguard_endpoints_IPv4_route.json" ]]; then
-            rm "${singBoxConfigPath}wireguard_outbound.json" >/dev/null 2>&1
-            rm -rf /etc/v2ray-agent/warp/config >/dev/null 2>&1
-        fi
-    fi
-}
 # warp分流-第三方IPv4
 warpRoutingReg() {
     local type=$2
@@ -12901,8 +12869,6 @@ socks5OutboundRoutingMenu() {
     done
 }
 
-setSocks5Outbound() { socks5OutboundInputNode ''; }
-setSocks5OutboundRouting() { socks5OutboundInputRoute ''; }
 # Keep generated routes current when other script menus change routing fragments.
 socks5OutboundPrepareSingBoxMerged() (
     local config=$1 work=$2 candidate=${3:-} modern routes
@@ -14345,9 +14311,9 @@ mode: rule
 ipv6: false
 geodata-mode: false
 mixed-port: 7890
-allow-lan: true
+allow-lan: false
 find-process-mode: off
-external-controller: 0.0.0.0:9090
+external-controller: 127.0.0.1:9090
 
 profile:
   store-selected: true
@@ -14369,7 +14335,7 @@ sniffer:
 dns:
   enable: true
   prefer-h3: false
-  listen: 0.0.0.0:1053
+  listen: 127.0.0.1:1053
   ipv6: false
   respect-rules: true
   enhanced-mode: fake-ip
@@ -14394,28 +14360,34 @@ dns:
     - 223.5.5.5
     - 119.29.29.29
   proxy-server-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://doh.pub/dns-query
+    - https://223.5.5.5/dns-query#DIRECT
+    - https://doh.pub/dns-query#DIRECT
   # 默认 DNS 强制走代理隧道（彻底杜绝访问随机海外测试域名时泄露国内 DNS）
   nameserver:
     - https://1.1.1.1/dns-query#默认代理
     - https://8.8.8.8/dns-query#默认代理
-  # 局域网与私有域名走本地系统 DNS，不发送至公网 DoH；GlobalDomain 优先于 ChinaDomain，防止 cn 规则集误收海外域名
+  # DNS 策略顺序与路由规则严格对齐；GlobalDomain 优先于 ChinaDomain，防止 cn 规则集误收海外域名
   nameserver-policy:
     "rule-set:PrivateDomain":
       - system://
-    '+.cn':
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
+    "rule-set:ConnectivityCheck":
+      - https://223.5.5.5/dns-query#DIRECT
+      - https://doh.pub/dns-query#DIRECT
+    "rule-set:YouTube,Google,TikTok":
+      - https://1.1.1.1/dns-query#默认代理
+      - https://8.8.8.8/dns-query#默认代理
     "rule-set:AppleCN,MicrosoftCN":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
+      - https://223.5.5.5/dns-query#DIRECT
+      - https://doh.pub/dns-query#DIRECT
+    '+.cn':
+      - https://223.5.5.5/dns-query#DIRECT
+      - https://doh.pub/dns-query#DIRECT
     "rule-set:GlobalDomain":
       - https://1.1.1.1/dns-query#默认代理
       - https://8.8.8.8/dns-query#默认代理
     "rule-set:ChinaDomain":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
+      - https://223.5.5.5/dns-query#DIRECT
+      - https://doh.pub/dns-query#DIRECT
 
 ${proxiesBlock}
 
@@ -14430,46 +14402,24 @@ proxy-groups:
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Static.svg
     proxies:
 ${manualProxyNamesList}
-  - name: AI
-    type: select
-    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/OpenAI.svg
-    proxies:
-      - 默认代理
-      - 手动切换${proxyNamesSuffix}
-  - name: Telegram
-    type: select
-    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Telegram.svg
-    proxies:
-      - 默认代理
-      - 手动切换${proxyNamesSuffix}
   - name: YouTube
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/YouTube.svg
     proxies:
       - 默认代理
-      - 手动切换
-      - DIRECT${proxyNamesSuffix}
+      - 手动切换${proxyNamesSuffix}
   - name: Google
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Google.svg
     proxies:
       - 默认代理
-      - 手动切换
-      - DIRECT${proxyNamesSuffix}
+      - 手动切换${proxyNamesSuffix}
   - name: TikTok
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/TikTok.svg
     proxies:
       - 默认代理
-      - 手动切换
-      - DIRECT${proxyNamesSuffix}
-  - name: 流媒体
-    type: select
-    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Netflix.svg
-    proxies:
-      - 默认代理
-      - 手动切换
-      - DIRECT${proxyNamesSuffix}
+      - 手动切换${proxyNamesSuffix}
   - name: Apple
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Apple.svg
@@ -14483,12 +14433,18 @@ ${manualProxyNamesList}
     proxies:
       - REJECT
       - DIRECT
-  - name: 直连
+  - name: 国内直连
     type: select
     icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/China.svg
     proxies:
       - DIRECT
+  - name: 漏网之鱼
+    type: select
+    icon: https://testingcf.jsdelivr.net/gh/BG666888/v2ray-agent@master/documents/icons/Proxy.svg
+    proxies:
       - 默认代理
+      - 手动切换
+      - DIRECT${proxyNamesSuffix}
 
 rule-providers:
   PrivateDomain:
@@ -14496,187 +14452,183 @@ rule-providers:
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/private.mrs
     path: ./ruleset/private_domain.mrs
   PrivateIP:
     type: http
     behavior: ipcidr
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geoip/private.mrs
     path: ./ruleset/private_ip.mrs
+  ConnectivityCheck:
+    type: http
+    behavior: domain
+    format: mrs
+    interval: 86400
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/connectivity-check.mrs
+    path: ./ruleset/connectivity_check.mrs
   AdBlock:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/category-ads.mrs
     path: ./ruleset/adblock.mrs
-  AI:
+  HttpDNS:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ai-!cn.mrs
-    path: ./ruleset/ai.mrs
-  Telegram:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/telegram.mrs
-    path: ./ruleset/telegram.mrs
-  TelegramIP:
-    type: http
-    behavior: ipcidr
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/telegram.mrs
-    path: ./ruleset/telegram_ip.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/httpdns.mrs
+    path: ./ruleset/httpdns.mrs
   YouTube:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/youtube.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/youtube.mrs
     path: ./ruleset/youtube.mrs
   Google:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/google.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/google.mrs
     path: ./ruleset/google.mrs
   GoogleIP:
     type: http
     behavior: ipcidr
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/google.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geoip/google.mrs
     path: ./ruleset/google_ip.mrs
   TikTok:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/tiktok.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/tiktok.mrs
     path: ./ruleset/tiktok.mrs
-  Netflix:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/netflix.mrs
-    path: ./ruleset/netflix.mrs
-  NetflixIP:
+  TikTokIP:
     type: http
     behavior: ipcidr
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/netflix.mrs
-    path: ./ruleset/netflix_ip.mrs
-  Disney:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/disney.mrs
-    path: ./ruleset/disney.mrs
-  Spotify:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/spotify.mrs
-    path: ./ruleset/spotify.mrs
-  HBO:
-    type: http
-    behavior: domain
-    format: mrs
-    interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/hbo.mrs
-    path: ./ruleset/hbo.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geoip/tiktok.mrs
+    path: ./ruleset/tiktok_ip.mrs
   AppleCN:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/apple@cn.mrs
     path: ./ruleset/apple_cn.mrs
   Apple:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/apple.mrs
     path: ./ruleset/apple.mrs
   MicrosoftCN:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft@cn.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/microsoft@cn.mrs
     path: ./ruleset/microsoft_cn.mrs
   GlobalDomain:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/geolocation-!cn.mrs
     path: ./ruleset/global_domain.mrs
   ChinaDomain:
     type: http
     behavior: domain
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geosite/cn.mrs
     path: ./ruleset/china_domain.mrs
   ChinaIP:
     type: http
     behavior: ipcidr
     format: mrs
     interval: 86400
-    url: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs
+    proxy: 默认代理
+    url: https://raw.githubusercontent.com/appshubcc/bett-rules/meta/geo/geoip/cn.mrs
     path: ./ruleset/china_ip.mrs
 
 rules:
-  # 1. 局域网与私有网络直连（IP 规则加 no-resolve 防止反向 DNS 解析泄露）
-  - RULE-SET,PrivateDomain,直连
-  - RULE-SET,PrivateIP,直连,no-resolve
+  # 1. 局域网、私有网络与基础服务直连（IP 规则加 no-resolve 防止反向 DNS 解析泄露）
+  - RULE-SET,PrivateDomain,国内直连
+  - RULE-SET,PrivateIP,国内直连,no-resolve
+  - AND,((NETWORK,UDP),(DST-PORT,123)),国内直连
+  - RULE-SET,ConnectivityCheck,国内直连
 
-  # 2. WebRTC/STUN 防泄露拦截（覆盖标准 STUN 3478/5349 与 Google STUN 19302-19309）
+  # 2. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
+  - RULE-SET,AdBlock,AdBlock
+
+  # 3. 防 HTTPDNS / DoH / DoT 绕过与 WebRTC/STUN 防泄露拦截
+  - RULE-SET,HttpDNS,REJECT
+  - DOMAIN-KEYWORD,httpdns,REJECT
+  - DOMAIN,dns.alidns.com,REJECT
+  - DOMAIN,doh.pub,REJECT
+  - DOMAIN,dot.pub,REJECT
+  - DOMAIN,dns.pub,REJECT
+  - DOMAIN,dns.qq.com,REJECT
+  - DOMAIN,doh.360.cn,REJECT
+  - DOMAIN,dot.360.cn,REJECT
+  - AND,((IP-CIDR,223.5.5.5/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - AND,((IP-CIDR,223.6.6.6/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - AND,((IP-CIDR,119.29.29.29/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - AND,((IP-CIDR,119.28.28.28/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - AND,((IP-CIDR,114.114.114.114/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - AND,((IP-CIDR,180.76.76.76/32,no-resolve),(DST-PORT,80/443)),REJECT
+  - DST-PORT,853,REJECT
   - AND,((NETWORK,UDP),(DST-PORT,3478/5349)),REJECT
   - AND,((NETWORK,UDP),(DST-PORT,19302-19309)),REJECT
 
-  # 3. 广告拦截（可在客户端面板直接切换 REJECT / DIRECT）
-  - RULE-SET,AdBlock,AdBlock
+  # 4. 非国内 QUIC (UDP 443) 拦截（强制回落 TCP，适配 Reality 协议防卡顿与 UDP 泄露；不含 ChinaIP 避免提前解析 DNS）
+  - AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,AppleCN))),(NOT,((RULE-SET,MicrosoftCN))),(NOT,((RULE-SET,ChinaDomain))),(NOT,((DOMAIN-SUFFIX,cn)))),REJECT
 
-  # 4. 常用海外服务与专项分流
-  - RULE-SET,AI,AI
-  - RULE-SET,Telegram,Telegram
-  - RULE-SET,TelegramIP,Telegram,no-resolve
+  # 5. 常用海外服务与专项分流（与 sing-box 严格对齐）
   - RULE-SET,YouTube,YouTube
   - RULE-SET,Google,Google
   - RULE-SET,GoogleIP,Google,no-resolve
   - RULE-SET,TikTok,TikTok
-  - RULE-SET,Netflix,流媒体
-  - RULE-SET,NetflixIP,流媒体,no-resolve
-  - RULE-SET,Disney,流媒体
-  - RULE-SET,Spotify,流媒体
-  - RULE-SET,HBO,流媒体
+  - RULE-SET,TikTokIP,TikTok,no-resolve
+  - RULE-SET,AppleCN,国内直连
+  - RULE-SET,MicrosoftCN,国内直连
   - RULE-SET,Apple,Apple
-  - RULE-SET,MicrosoftCN,直连
 
-  # 5. 大陆与海外基础分流（先拦截 .cn 后缀，再让 GlobalDomain 优先于 ChinaDomain，避免 cn 规则集误收 browserleaks 等海外域名导致直连）
-  - DOMAIN-SUFFIX,cn,直连
+  # 6. 大陆与海外基础分流（先拦截 .cn 后缀，再让 GlobalDomain 优先于 ChinaDomain，避免 cn 规则集误收海外域名导致直连）
+  - DOMAIN-SUFFIX,cn,国内直连
   - RULE-SET,GlobalDomain,默认代理
-  - RULE-SET,ChinaDomain,直连
+  - RULE-SET,ChinaDomain,国内直连
 
-  # 6. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露，且避免重复加载 GEOIP MMDB）
-  - RULE-SET,ChinaIP,直连
+  # 7. 大陆 IP 段兜底直连（ChinaIP 不加 no-resolve，对 cn 与 !cn 规则集均未收录的长尾未知域名按解析后的国内 IP 识别直连；nameserver 走代理故零 DNS 泄露）
+  - RULE-SET,ChinaIP,国内直连
 
-  # 7. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
-  - MATCH,默认代理
+  # 8. 最终兜底（未匹配域名经代理远端解析，零 DNS 泄露）
+  - MATCH,漏网之鱼
 EOF
 
 }
@@ -16074,7 +16026,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr6          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr7          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
