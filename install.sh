@@ -415,13 +415,158 @@ buildXrayXHTTPTLSConfig() {
       ]}'
 }
 
+# ECH 配置（可选）：/etc/v2ray-agent/ech 存在且包含非空、非注释行才启用。
+# 支持 Xray ech 格式：
+#   - 动态域名+解析器：cloudflare-ech.com+https://dns.alidns.com/dns-query（兼容 +https+local://）
+#   - 纯解析器 URL：https://dns.alidns.com/dns-query、https+local://...、udp://1.1.1.1
+#   - 静态标准 base64 ECHConfigList：AEn+DQBF...
+# 文件不存在、为空或全为注释 = 不启用 ECH（默认关，避免非 Cloudflare CDN 时连不上）
+readEchConfig() {
+    local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
+    [[ -f "${echFile}" && -r "${echFile}" ]] || return 0
+    local line="" bom=$'\xef\xbb\xbf'
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${bom}"}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        [[ -z "${line}" || "${line}" == \#* ]] && continue
+        # 仅剥离前导空白后的行尾注释，保留内容中的空白以便 classifyEchConfig 拒绝非法输入
+        if [[ "${line}" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
+            line="${BASH_REMATCH[1]}"
+        fi
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -n "${line}" ]] || continue
+        printf '%s' "${line}"
+        return 0
+    done <"${echFile}"
+    return 0
+}
+
+# 校验 DNS 查询域名（用于 domain+resolver 的域名部分，不允许空标签、连字符开头/结尾或尾部点）
+isValidEchQueryDomain() {
+    local domain=${1:-}
+    [[ -n "${domain}" && ${#domain} -le 253 && "${domain}" == *.* && "${domain}" != *..* ]] || return 1
+    [[ "${domain}" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] || return 1
+    return 0
+}
+
+# 校验 DNS/DoH 解析器 URL：限定 Xray 常见解析器 scheme，校验 host[:port] 合法且无 userinfo
+isValidEchResolverURL() {
+    local url=${1:-}
+    [[ -n "${url}" && "${url}" == *://* ]] || return 1
+    local scheme="${url%%://*}" rest="${url#*://}"
+    local schemeLower="${scheme,,}"
+    case "${schemeLower}" in
+    udp | udp+local | tcp | tcp+local | tls | tls+local | https | https+local | h2c | h2c+local | quic | quic+local) ;;
+    *) return 1 ;;
+    esac
+    local authority="${rest%%/*}"
+    authority="${authority%%\?*}"
+    [[ -n "${authority}" && "${authority}" != *@* ]] || return 1
+    if [[ "${authority}" == \[* ]]; then
+        [[ "${authority}" =~ ^\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?$ ]] || return 1
+    else
+        [[ "${authority}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] || return 1
+        local hostPart="${authority%%:*}"
+        [[ "${hostPart}" != *..* && "${hostPart}" != .* && "${hostPart}" != *. && "${hostPart}" != *.-* && "${hostPart}" != *-.* ]] || return 1
+    fi
+    if [[ "${authority}" =~ :([0-9]{1,5})$ ]]; then
+        local portNum=$((10#${BASH_REMATCH[1]}))
+        ((portNum >= 1 && portNum <= 65535)) || return 1
+    fi
+    return 0
+}
+
+# 校验并分类 ECH 配置，输出 "<类型>\t<负载>"；非法返回 1：
+#   - domain   : domain+resolver -> 负载为小写查询域名
+#   - resolver : 纯解析器 URL    -> 负载为空
+#   - base64   : 静态 base64     -> 负载为原始标准 base64 字符串（校验 padding 与 ECHConfigList 长度头）
+classifyEchConfig() {
+    local echValue=${1:-}
+    [[ -n "${echValue}" ]] || return 1
+    [[ "${echValue}" != *\"* && "${echValue}" != *\'* && "${echValue}" != *\\* && "${echValue}" != *#* && ! "${echValue}" =~ [[:space:]] ]] || return 1
+    local echQueryName echResolver schemePrefix schemePrefixLower
+    if [[ "${echValue}" == *://* ]]; then
+        schemePrefix="${echValue%%://*}"
+        schemePrefixLower="${schemePrefix,,}"
+        case "${schemePrefixLower}" in
+        udp+local | tcp+local | tls+local | https+local | h2c+local | quic+local)
+            if isValidEchResolverURL "${echValue}"; then
+                printf 'resolver\t\n'
+                return 0
+            fi
+            return 1
+            ;;
+        *+*)
+            echQueryName="${echValue%%+*}"
+            echResolver="${echValue#*+}"
+            if isValidEchQueryDomain "${echQueryName}" && isValidEchResolverURL "${echResolver}"; then
+                printf 'domain\t%s\n' "${echQueryName,,}"
+                return 0
+            fi
+            return 1
+            ;;
+        *)
+            if isValidEchResolverURL "${echValue}"; then
+                printf 'resolver\t\n'
+                return 0
+            fi
+            return 1
+            ;;
+        esac
+    fi
+    if [[ "${echValue}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && ((${#echValue} >= 16 && ${#echValue} % 4 == 0)); then
+        local roundTrip decodedBytes declaredLen actualLen
+        if roundTrip=$(printf '%s' "${echValue}" | base64 -d 2>/dev/null | base64 2>/dev/null | tr -d '\r\n') &&
+            [[ "${roundTrip}" == "${echValue}" ]] &&
+            decodedBytes=$(printf '%s' "${echValue}" | base64 -d 2>/dev/null | od -An -v -tu1 2>/dev/null); then
+            local -a byteArr=()
+            IFS=$' \t\r\n' read -r -d '' -a byteArr <<<"${decodedBytes}" || true
+            actualLen=${#byteArr[@]}
+            if ((actualLen >= 6)); then
+                declaredLen=$((byteArr[0] * 256 + byteArr[1]))
+                if ((declaredLen > 0 && declaredLen == actualLen - 2)); then
+                    printf 'base64\t%s\n' "${echValue}"
+                    return 0
+                fi
+            fi
+        fi
+    fi
+    return 1
+}
+
+warnInvalidEchConfig() {
+    [[ "${xhttpWarnInvalidEch:-1}" == "1" ]] || return 0
+    local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
+    printf ' ---> 警告: 忽略无效 ECH 配置 (%s)，支持 domain+resolver / resolver URL / 标准 base64\n' "${echFile}" >&2
+}
+
 buildVLESSXHTTPTLSURI() {
     local address=$1 port=$2 uuidValue=$3 domainName=$4 pathValue=$5 modeValue=$6 name=$7
     pathValue="/${pathValue#\/}"
-    local encodedName
+    local encodedName extraParam="" echParam="" echValue="" encodedExtra="" encodedEch=""
     encodedName=$(jq -rn --arg s "${name}" '$s|@uri') || return 1
-    printf 'vless://%s@%s:%s?encryption=none&security=tls&type=xhttp&sni=%s&host=%s&fp=chrome&alpn=h2&path=%%2F%s&mode=%s#%s\n' \
-        "${uuidValue}" "${address}" "${port}" "${domainName}" "${domainName}" "${pathValue#/}" "${modeValue}" "${encodedName}"
+    if [[ "${modeValue}" == "packet-up" ]]; then
+        # XMUX 字段须写全：显式设置任一字段后其余不再取默认值。
+        # maxConcurrency 与 maxConnections 互斥（Xray 同时为正会报 maxConnections cannot be specified together with maxConcurrency）：
+        #   - 默认按并发扩容：maxConcurrency="16-32", maxConnections=0（并发不超过阈值时仍复用单连接）
+        #   - 若需严格单连接复用：改为 maxConcurrency=0, maxConnections=1（客户端 Xray 内核需避开存在 #6797 的 v26.9.8~v26.9.x，建议 >= v26.10.17）
+        #   - hMaxRequestTimes="600-900" 仅作温和轮换；纯 Cloudflare 边缘无源站 Nginx 1000 请求限制，设为 0 亦可
+        local xmuxExtraJson='{"xmux":{"maxConcurrency":"16-32","maxConnections":0,"cMaxReuseTimes":0,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000","hKeepAlivePeriod":0}}'
+        encodedExtra=$(jq -rn --arg s "${xmuxExtraJson}" '$s|@uri') || return 1
+        extraParam="&extra=${encodedExtra}"
+        echValue=$(readEchConfig)
+        if [[ -n "${echValue}" ]]; then
+            if classifyEchConfig "${echValue}" >/dev/null; then
+                encodedEch=$(jq -rn --arg s "${echValue}" '$s|@uri') || return 1
+                echParam="&ech=${encodedEch}"
+            else
+                warnInvalidEchConfig
+            fi
+        fi
+    fi
+    printf 'vless://%s@%s:%s?encryption=none&security=tls&type=xhttp&sni=%s&host=%s&fp=chrome&alpn=h2&path=%%2F%s&mode=%s%s%s#%s\n' \
+        "${uuidValue}" "${address}" "${port}" "${domainName}" "${domainName}" "${pathValue#/}" "${modeValue}" "${extraParam}" "${echParam}" "${encodedName}"
 }
 
 buildMihomoXHTTPTLSNode() {
@@ -445,6 +590,54 @@ buildMihomoXHTTPTLSNode() {
       host: ${domainName}
       mode: ${modeValue}
 EOF
+    if [[ "${modeValue}" == "packet-up" ]]; then
+        # reuse-settings 需要 mihomo >= v1.19.23；max-concurrency 与 max-connections 互斥。
+        # 官方文档提示 h-max-request-times 计数不严谨且 Go GET 会自动重试，不建议填写，故设为 "0"。
+        # 若切回 max-connections: "1"，需留意 mihomo #2690/#3562 在搭配 h-max-reusable-secs 时的已知问题。
+        cat <<EOF
+      reuse-settings:
+        max-concurrency: "16-32"
+        max-connections: "0"
+        c-max-reuse-times: "0"
+        h-max-request-times: "0"
+        h-max-reusable-secs: "1800-3000"
+        h-keep-alive-period: 0
+EOF
+        # mihomo >= v1.19.20 支持 ech-opts.query-server-name，且会忽略 + 后面的 DoH URL；
+        # 自动发现走 ProxyServerHostResolver（遵循 dns.proxy-server-nameserver，而非默认 nameserver，无代理自举死锁）。
+        # 注意：国内 DoH 可能存在 Cloudflare ECH 密钥轮换缓存滞后（见 Xray-core#5999）；纯 resolver URL 仅启用自动发现。
+        local echValue echInfo echKind echPayload
+        echValue=$(readEchConfig)
+        if [[ -n "${echValue}" ]]; then
+            if echInfo=$(classifyEchConfig "${echValue}"); then
+                IFS=$'\t' read -r echKind echPayload <<<"${echInfo}"
+                case "${echKind}" in
+                domain)
+                    cat <<EOF
+    ech-opts:
+      enable: true
+      query-server-name: "${echPayload}"
+EOF
+                    ;;
+                resolver)
+                    cat <<EOF
+    ech-opts:
+      enable: true
+EOF
+                    ;;
+                base64)
+                    cat <<EOF
+    ech-opts:
+      enable: true
+      config: "${echPayload}"
+EOF
+                    ;;
+                esac
+            else
+                warnInvalidEchConfig
+            fi
+        fi
+    fi
 }
 
 uniqueCDNAddresses() {
@@ -6222,14 +6415,25 @@ defaultBase64Code() {
     local user=
     user=$(echo "${email}" | awk -F "[-]" '{print $1}')
     if [[ "${type}" == "vlessXHTTPTLS" ]]; then
-        local xhttpTLSURI
-        xhttpTLSURI=$(buildVLESSXHTTPTLSURI "${add}" "${port}" "${id}" "${currentHost}" "${path}" "${currentXHTTPMode:-auto}" "${email}") || return 1
+        local xhttpTLSURI xhttpModeValue=${currentXHTTPMode:-auto} xhttpExtraSummary="" xhttpEchValue=""
+        if [[ "${xhttpModeValue}" == "packet-up" ]]; then
+            xhttpExtraSummary="，XMUX:已启用"
+            xhttpEchValue=$(readEchConfig)
+            if [[ -n "${xhttpEchValue}" ]]; then
+                if classifyEchConfig "${xhttpEchValue}" >/dev/null 2>&1; then
+                    xhttpExtraSummary="${xhttpExtraSummary}，ECH:已启用"
+                else
+                    warnInvalidEchConfig
+                fi
+            fi
+        fi
+        xhttpTLSURI=$(xhttpWarnInvalidEch=0 buildVLESSXHTTPTLSURI "${add}" "${port}" "${id}" "${currentHost}" "${path}" "${xhttpModeValue}" "${email}") || return 1
         echoContent yellow " ---> 通用格式(VLESS+XHTTP+TLS)"
         echoContent green "    ${xhttpTLSURI}"
         echoContent yellow " ---> 格式化明文(VLESS+XHTTP+TLS)"
-        echoContent green "协议类型:VLESS，地址:${add}，伪装域名/SNI:${currentHost}，端口:${port}，用户ID:${id}，安全:tls，传输方式:xhttp，路径:${path}，模式:${currentXHTTPMode:-auto}，账户名:${email}\n"
+        echoContent green "协议类型:VLESS，地址:${add}，伪装域名/SNI:${currentHost}，端口:${port}，用户ID:${id}，安全:tls，传输方式:xhttp，路径:${path}，模式:${xhttpModeValue}${xhttpExtraSummary}，账户名:${email}\n"
         printf '%s\n' "${xhttpTLSURI}" >>"${outputRoot}/default/${user}" || return 1
-        buildMihomoXHTTPTLSNode "${add}" "${port}" "${id}" "${currentHost}" "${path}" "${currentXHTTPMode:-auto}" "${email}" >>"${outputRoot}/clashMeta/${user}" || return 1
+        xhttpWarnInvalidEch=0 buildMihomoXHTTPTLSNode "${add}" "${port}" "${id}" "${currentHost}" "${path}" "${xhttpModeValue}" "${email}" >>"${outputRoot}/clashMeta/${user}" || return 1
         return 0
     fi
     if [[ ! -f "${outputRoot}/sing-box/${user}" ]]; then
@@ -7122,7 +7326,7 @@ showAccounts() {
             done < <(echo "${currentCDNAddress}" | tr ',' '\n')
         done <<<"${accountUsers}"
     fi
-    # VLESS XHTTP TLS tunnel (Xray-only subscriptions)
+    # VLESS XHTTP TLS tunnel (Xray/Mihomo subscriptions)
     if echo ${currentInstallProtocolType} | grep -q ",14," && [[ -f "${configPath}14_VLESS_XHTTP_TLS_inbounds.json" ]]; then
         echoContent skyBlue "\n================================ VLESS XHTTP TLS [支持CDN] ================================\n"
         local xhttpTLSCDNAddress=
@@ -16026,7 +16230,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr7          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr8          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress

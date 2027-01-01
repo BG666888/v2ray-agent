@@ -19,6 +19,7 @@ wget -P /root -N "https://raw.githubusercontent.com/BG666888/v2ray-agent/master/
   - 全面采用 `appshubcc/bett-rules` 二进制规则集（`.mrs` / `.srs`），Clash / Mihomo 与 **sing-box 1.15** 规则顺序严格对齐。
   - 精简保留 `YouTube`、`Google`、`TikTok`（无直连）、`Apple`（默认直连可切换）、`国内直连`、`漏网之鱼`（Clash 额外提供可切换 `AdBlock` 开关）。
   - 全链路防泄露：`Fake-IP` + 代理 DoH（国内 DoH 显式 `#DIRECT` 防自冲突）+ 拦截 IPv6 / STUN / HTTPDNS / DoT / 非国内 QUIC（UDP 443）+ 本机回环监听收紧。
+  - **XHTTP+TLS+CDN 优化**：`packet-up` 节点自动启用 XMUX / `reuse-settings`（mihomo 需 `>= v1.19.23`）；如需 ECH 可写入 `/etc/v2ray-agent/ech`（默认关闭，推荐 `cloudflare-ech.com+https://dns.alidns.com/dns-query` 或标准 base64 `ECHConfigList`；mihomo 自动查询走 `proxy-server-nameserver` 且忽略 `+` 后解析器 URL）。
 - **运维与安全管理**：内置节点健康自检、全协议端口/SNI/带宽管理、WARP/IPv6/SOCKS5 分流落地、SSL 证书自动续期与域名黑名单。
 
 ## 📄 许可证
