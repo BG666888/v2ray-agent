@@ -421,21 +421,26 @@ buildXrayXHTTPTLSConfig() {
 #   - 纯解析器 URL：https://dns.alidns.com/dns-query、https+local://...、udp://1.1.1.1
 #   - 静态标准 base64 ECHConfigList：AEn+DQBF...
 # 文件不存在、为空或全为注释 = 不启用 ECH（默认关，避免非 Cloudflare CDN 时连不上）
+# 规范化单行 ECH 配置：去 CRLF、UTF-8 BOM、首尾空白与带前导空白的行尾注释，保留内容中的空白
+normalizeEchLine() {
+    local line=${1:-} bom=$'\xef\xbb\xbf'
+    line="${line%$'\r'}"
+    line="${line#"${bom}"}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    if [[ "${line}" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
+        line="${BASH_REMATCH[1]}"
+    fi
+    line="${line%"${line##*[![:space:]]}"}"
+    printf '%s' "${line}"
+}
+
 readEchConfig() {
     local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
     [[ -f "${echFile}" && -r "${echFile}" ]] || return 0
-    local line="" bom=$'\xef\xbb\xbf'
+    local line=""
     while IFS= read -r line || [[ -n "${line}" ]]; do
-        line="${line%$'\r'}"
-        line="${line#"${bom}"}"
-        line="${line#"${line%%[![:space:]]*}"}"
+        line=$(normalizeEchLine "${line}")
         [[ -z "${line}" || "${line}" == \#* ]] && continue
-        # 仅剥离前导空白后的行尾注释，保留内容中的空白以便 classifyEchConfig 拒绝非法输入
-        if [[ "${line}" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
-            line="${BASH_REMATCH[1]}"
-        fi
-        line="${line%"${line##*[![:space:]]}"}"
-        [[ -n "${line}" ]] || continue
         printf '%s' "${line}"
         return 0
     done <"${echFile}"
@@ -8575,7 +8580,7 @@ manageCDN() {
     echoContent skyBlue "\n进度 $1/1 : CDN节点管理"
     local setCDNDomain=
 
-    if echo "${currentInstallProtocolType}" | grep -qE ",1,|,2,|,3,|,5,|,11,"; then
+    if echo "${currentInstallProtocolType}" | grep -qE ",1,|,2,|,3,|,5,|,11,|,14,"; then
         echoContent red "=============================================================="
         echoContent yellow "# 注意事项"
         echoContent yellow "\n教程地址:"
@@ -8651,10 +8656,151 @@ manageCDN() {
     else
         echoContent yellow "\n教程地址:"
         echoContent skyBlue "https://www.v2ray-agent.com/archives/cloudflarezi-xuan-ip\n"
-        echoContent red " ---> 未检测到可以使用的协议，仅支持ws、grpc、HTTPUpgrade相关的协议"
+        echoContent red " ---> 未检测到可以使用的协议，仅支持ws、grpc、HTTPUpgrade、XHTTP+TLS相关的协议"
         read -r -p "按回车键返回站点与证书管理..." _
         siteCertMenu
     fi
+}
+
+# 原子写入 ECH 配置文件（调用前必须已通过 classifyEchConfig 校验）
+writeEchConfig() {
+    local value=$1
+    local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
+    local echDir tmpFile
+    echDir=$(dirname "${echFile}")
+    mkdir -p "${echDir}" || return 1
+    tmpFile=$(mktemp "${echDir}/.ech.XXXXXX") || return 1
+    if ! printf '%s\n' "${value}" >"${tmpFile}" || ! chmod 644 "${tmpFile}" || ! mv -f "${tmpFile}" "${echFile}"; then
+        rm -f "${tmpFile}"
+        return 1
+    fi
+    return 0
+}
+
+# 若已启用订阅服务则同步刷新订阅文件
+refreshEchSubscribe() {
+    readNginxSubscribe
+    if [[ -n "${subscribePort}" && -s "/etc/v2ray-agent/subscribe_local/subscribeSalt" ]]; then
+        if subscribe false false; then
+            echoContent green " ---> 已同步更新订阅配置"
+        else
+            echoContent red " ---> 订阅刷新失败，请稍后在【账号与订阅管理】手动更新订阅"
+        fi
+    fi
+}
+
+# XHTTP+TLS+CDN ECH 开关管理
+manageXHTTPEch() {
+    local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
+    local currentEch="" echInfo="" echKind="" echPayload="" statusText=""
+    local selectEch="" newEch="" customInput="" echChanged=0 echValid=0
+
+    while true; do
+        echChanged=0
+        echValid=0
+        newEch=""
+        echInfo=""
+        echKind=""
+        echPayload=""
+        currentEch=$(readEchConfig)
+        if [[ -z "${currentEch}" ]]; then
+            statusText="未启用 (默认关闭)"
+        elif echInfo=$(classifyEchConfig "${currentEch}"); then
+            echValid=1
+            IFS=$'\t' read -r echKind echPayload <<<"${echInfo}"
+            statusText="已启用 [${echKind}]: ${currentEch}"
+        else
+            statusText="配置无效（当前不生效，建议重新设置或关闭）: ${currentEch}"
+        fi
+
+        echoContent skyBlue "\n==================== XHTTP CDN ECH 开关管理 ===================="
+        echoContent green "  配置文件 : ${echFile}"
+        if [[ -z "${currentEch}" ]]; then
+            echoContent yellow "  当前状态 : ${statusText}"
+        elif ((echValid == 1)); then
+            echoContent green "  当前状态 : ${statusText}"
+        else
+            echoContent red "  当前状态 : ${statusText}"
+        fi
+        if ! echo "${currentInstallProtocolType}" | grep -q ",14,"; then
+            echoContent yellow "  提示     : 未检测到 VLESS+XHTTP+TLS(14)，配置仅对 CDN packet-up 节点生效"
+        fi
+        echoContent yellow "  说明     : 仅适用于支持 ECH 的 CDN（如 Cloudflare），非 Cloudflare CDN 请保持关闭"
+        echoContent yellow "             mihomo 会忽略 + 后解析器 URL，自动走 proxy-server-nameserver 查询"
+        echoContent skyBlue "----------------------------------------------------------------"
+        echoContent yellow "  1. 开启 Cloudflare 动态 ECH (推荐: cloudflare-ech.com+https://dns.alidns.com/dns-query)"
+        echoContent yellow "  2. 开启 Cloudflare 动态 ECH (本地: cloudflare-ech.com+https+local://dns.alidns.com/dns-query)"
+        echoContent yellow "  3. 自定义 ECH 配置          (domain+resolver / resolver URL / 标准 base64)"
+        echoContent red    "  4. 关闭 ECH                 (移除配置文件)"
+        echoContent skyBlue "----------------------------------------------------------------"
+        echoContent skyBlue "  0. 返回站点与证书管理"
+        echoContent red "================================================================"
+        read -r -p "请选择 [0-4]: " selectEch || return 0
+        case "${selectEch}" in
+        0 | "")
+            siteCertMenu
+            return 0
+            ;;
+        1)
+            newEch="cloudflare-ech.com+https://dns.alidns.com/dns-query"
+            ;;
+        2)
+            newEch="cloudflare-ech.com+https+local://dns.alidns.com/dns-query"
+            ;;
+        3)
+            read -r -p "请输入 ECH 配置 (留空取消): " customInput || return 0
+            customInput=$(normalizeEchLine "${customInput}")
+            if [[ -z "${customInput}" ]]; then
+                echoContent yellow " ---> 已取消"
+                continue
+            fi
+            if ! classifyEchConfig "${customInput}" >/dev/null; then
+                echoContent red " ---> ECH 配置无效，未修改现有配置；支持 domain+resolver / resolver URL / 标准 base64 ECHConfigList"
+                continue
+            fi
+            newEch="${customInput}"
+            ;;
+        4)
+            if [[ -f "${echFile}" || -L "${echFile}" ]]; then
+                if rm -f "${echFile}"; then
+                    echoContent green " ---> 已关闭 ECH 并移除 ${echFile}"
+                    echChanged=1
+                else
+                    echoContent red " ---> 移除 ${echFile} 失败，请检查权限"
+                    continue
+                fi
+            elif [[ -e "${echFile}" ]]; then
+                echoContent red " ---> ${echFile} 不是普通文件，请手动检查"
+                continue
+            else
+                echoContent yellow " ---> ECH 当前已处于关闭状态"
+                continue
+            fi
+            ;;
+        *)
+            echoContent red " ---> 选择错误，请重新输入 [0-4]"
+            continue
+            ;;
+        esac
+
+        if [[ -n "${newEch}" ]]; then
+            if writeEchConfig "${newEch}"; then
+                echoContent green " ---> 已启用 ECH: ${newEch}"
+                echChanged=1
+            else
+                echoContent red " ---> 写入 ${echFile} 失败，请检查权限"
+                continue
+            fi
+        fi
+
+        if ((echChanged == 1)); then
+            refreshEchSubscribe
+            echoContent yellow " ---> 提示: 若未启用在线订阅，请在【账号与订阅管理】重新查看/导出节点链接"
+        fi
+        read -r -p "按回车键返回站点与证书管理..." _ || true
+        siteCertMenu
+        return 0
+    done
 }
 # 自定义uuid
 customUUID() {
@@ -16174,11 +16320,12 @@ siteCertMenu() {
     echoContent yellow "  4. 更换伪装站点   (10 款内置静态模板 / 302 跳转)"
     echoContent yellow "  5. BT 与高危端口  (封禁 BT 下载与高危端口)"
     echoContent yellow "  6. 域名黑名单     (访问控制与域名屏蔽管理)"
+    echoContent yellow "  7. ECH 开关管理   (XHTTP+TLS+CDN 动态/静态 ECH 配置)"
     echoContent skyBlue "----------------------------------------------------------------"
     echoContent skyBlue "  0. 返回主菜单"
     echoContent red "================================================================"
     local selSiteCert
-    read -r -p "请选择 [0-6]: " selSiteCert
+    read -r -p "请选择 [0-7]: " selSiteCert
     case "${selSiteCert}" in
     1)
         renewalTLS 1
@@ -16190,9 +16337,10 @@ siteCertMenu() {
     4) updateNginxBlog 1 ;;
     5) btTools 1 ;;
     6) blacklist 1 ;;
+    7) manageXHTTPEch ;;
     0 | "") menu ;;
     *)
-        echoContent red " ---> 输入编号无效，请重新输入 [0-6]"
+        echoContent red " ---> 输入编号无效，请重新输入 [0-7]"
         siteCertMenu
         ;;
     esac
@@ -16230,7 +16378,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr8          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr9          快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
