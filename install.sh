@@ -416,10 +416,11 @@ buildXrayXHTTPTLSConfig() {
 }
 
 # ECH 配置（可选）：/etc/v2ray-agent/ech 存在且包含非空、非注释行才启用。
-# 支持 Xray ech 格式：
-#   - 动态域名+解析器：cloudflare-ech.com+https://dns.alidns.com/dns-query（兼容 +https+local://）
-#   - 纯解析器 URL：https://dns.alidns.com/dns-query、https+local://...、udp://1.1.1.1
+# 支持 Xray ech.go 原生格式（scheme 大小写敏感，仅支持 https://、h2c://、udp://）：
+#   - 动态域名+解析器：cloudflare-ech.com+https://dns.alidns.com/dns-query
+#   - 纯解析器 URL：https://dns.alidns.com/dns-query、h2c://...、udp://1.1.1.1
 #   - 静态标准 base64 ECHConfigList：AEn+DQBF...
+# 注意：https+local:// / tcp:// / tls:// / quic:// 为 Xray 内置 DNS 语法，echConfigList 原生不支持。
 # 文件不存在、为空或全为注释 = 不启用 ECH（默认关，避免非 Cloudflare CDN 时连不上）
 # 规范化单行 ECH 配置：去 CRLF、UTF-8 BOM、首尾空白与带前导空白的行尾注释，保留内容中的空白
 normalizeEchLine() {
@@ -455,14 +456,13 @@ isValidEchQueryDomain() {
     return 0
 }
 
-# 校验 DNS/DoH 解析器 URL：限定 Xray 常见解析器 scheme，校验 host[:port] 合法且无 userinfo
+# 校验 DNS/DoH 解析器 URL：限定 Xray ech.go 原生支持的小写 scheme（https / h2c / udp），校验 host[:port] 合法且无 userinfo
 isValidEchResolverURL() {
     local url=${1:-}
     [[ -n "${url}" && "${url}" == *://* ]] || return 1
     local scheme="${url%%://*}" rest="${url#*://}"
-    local schemeLower="${scheme,,}"
-    case "${schemeLower}" in
-    udp | udp+local | tcp | tcp+local | tls | tls+local | https | https+local | h2c | h2c+local | quic | quic+local) ;;
+    case "${scheme}" in
+    https | h2c | udp) ;;
     *) return 1 ;;
     esac
     local authority="${rest%%/*}"
@@ -490,19 +490,10 @@ classifyEchConfig() {
     local echValue=${1:-}
     [[ -n "${echValue}" ]] || return 1
     [[ "${echValue}" != *\"* && "${echValue}" != *\'* && "${echValue}" != *\\* && "${echValue}" != *#* && ! "${echValue}" =~ [[:space:]] ]] || return 1
-    local echQueryName echResolver schemePrefix schemePrefixLower
+    local echQueryName echResolver schemePrefix
     if [[ "${echValue}" == *://* ]]; then
         schemePrefix="${echValue%%://*}"
-        schemePrefixLower="${schemePrefix,,}"
-        case "${schemePrefixLower}" in
-        udp+local | tcp+local | tls+local | https+local | h2c+local | quic+local)
-            if isValidEchResolverURL "${echValue}"; then
-                printf 'resolver\t\n'
-                return 0
-            fi
-            return 1
-            ;;
-        *+*)
+        if [[ "${schemePrefix}" == *+* ]]; then
             echQueryName="${echValue%%+*}"
             echResolver="${echValue#*+}"
             if isValidEchQueryDomain "${echQueryName}" && isValidEchResolverURL "${echResolver}"; then
@@ -510,15 +501,12 @@ classifyEchConfig() {
                 return 0
             fi
             return 1
-            ;;
-        *)
-            if isValidEchResolverURL "${echValue}"; then
-                printf 'resolver\t\n'
-                return 0
-            fi
-            return 1
-            ;;
-        esac
+        fi
+        if isValidEchResolverURL "${echValue}"; then
+            printf 'resolver\t\n'
+            return 0
+        fi
+        return 1
     fi
     if [[ "${echValue}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && ((${#echValue} >= 16 && ${#echValue} % 4 == 0)); then
         local roundTrip decodedBytes declaredLen actualLen
@@ -543,7 +531,7 @@ classifyEchConfig() {
 warnInvalidEchConfig() {
     [[ "${xhttpWarnInvalidEch:-1}" == "1" ]] || return 0
     local echFile=${echConfigFile:-/etc/v2ray-agent/ech}
-    printf ' ---> 警告: 忽略无效 ECH 配置 (%s)，支持 domain+resolver / resolver URL / 标准 base64\n' "${echFile}" >&2
+    printf ' ---> 警告: 忽略无效 ECH 配置 (%s)，支持 domain+https/h2c/udp://... / resolver URL / 标准 base64\n' "${echFile}" >&2
 }
 
 buildVLESSXHTTPTLSURI() {
@@ -3336,6 +3324,10 @@ renewalTLS() {
     fi
 
     echoContent yellow " ---> 证书进入 ${sslRenewalThresholdDays} 天续期窗口，开始更新"
+    local wasNginxRunning=false
+    if isNginxRunning; then
+        wasNginxRunning=true
+    fi
     handleNginx stop || return 1
 
     if [[ "${coreInstallType}" == "1" ]]; then
@@ -3365,12 +3357,16 @@ renewalTLS() {
         elif [[ "${coreInstallType}" == "2" ]]; then
             handleSingBox start
         fi
-        handleNginx start || return 1
+        if [[ "${wasNginxRunning}" == "true" ]]; then
+            handleNginx start || return 1
+        fi
         return 1
     fi
 
     reloadCore
-    handleNginx start || return 1
+    if [[ "${wasNginxRunning}" == "true" ]]; then
+        handleNginx start || return 1
+    fi
     return 0
 }
 
@@ -7309,6 +7305,8 @@ showAccounts() {
         echoContent skyBlue "\n================================ VLESS REALITY XHTTP ================================\n"
 
         accountUsers=$(readAccountUsers '(.inbounds[0].settings.clients//.inbounds[0].users)[]' "${configPath}12_VLESS_XHTTP_inbounds.json") || return 1
+        local realityXHTTPIp
+        realityXHTTPIp=$(getPublicIP)
         while IFS= read -r user; do
             [[ -n "${user}" ]] || continue
             if [[ -n "${accountViewKey}" ]] && ! accountUserMatches "${user}" "${accountViewKey}"; then continue; fi
@@ -7316,19 +7314,11 @@ showAccounts() {
             email=$(echo "${user}" | jq -r .email//.name)
             echo
             local vlessXHTTPPath="${currentPath}xHTTP"
-
-            local count=
-            while IFS= read -r line; do
-                echoContent skyBlue "\n ---> 账号:${email}${count}"
-                if [[ -z "${line}" ]]; then
-                    line=$(getPublicIP)
-                fi
-                if [[ -n "${line}" ]]; then
-                    defaultBase64Code vlessXHTTP "${xrayVLESSRealityXHTTPort}" "${email}${count}" "$(echo "${user}" | jq -r .id//.uuid)" "${line}" "${vlessXHTTPPath}" || return 1
-                    count=$((count + 1))
-                    echo
-                fi
-            done < <(echo "${currentCDNAddress}" | tr ',' '\n')
+            echoContent skyBlue "\n ---> 账号:${email}"
+            if [[ -n "${realityXHTTPIp}" ]]; then
+                defaultBase64Code vlessXHTTP "${xrayVLESSRealityXHTTPort}" "${email}" "$(echo "${user}" | jq -r .id//.uuid)" "${realityXHTTPIp}" "${vlessXHTTPPath}" || return 1
+                echo
+            fi
         done <<<"${accountUsers}"
     fi
     # VLESS XHTTP TLS tunnel (Xray/Mihomo subscriptions)
@@ -8586,6 +8576,10 @@ manageCDN() {
         echoContent yellow "\n教程地址:"
         echoContent skyBlue "https://www.v2ray-agent.com/archives/cloudflarezi-xuan-ip"
         echoContent red "\n如对Cloudflare优化不了解，请不要使用"
+        if echo "${currentInstallProtocolType}" | grep -q ",14,"; then
+            echoContent yellow "提示: 协议 14 源站端口为 10000-30000，Cloudflare 需配 Origin Rule 将 443 重写到源站端口"
+            echoContent yellow "      若订阅服务(如 40000)共用同一域名，开橙云后需另配 /s/ 的 Origin Rule 或独立灰云子域名"
+        fi
 
         echoContent yellow "1.CNAME www.digitalocean.com"
         echoContent yellow "2.CNAME who.int"
@@ -8726,11 +8720,12 @@ manageXHTTPEch() {
             echoContent yellow "  提示     : 未检测到 VLESS+XHTTP+TLS(14)，配置仅对 CDN packet-up 节点生效"
         fi
         echoContent yellow "  说明     : 仅适用于支持 ECH 的 CDN（如 Cloudflare），非 Cloudflare CDN 请保持关闭"
+        echoContent yellow "             Xray ech.go 原生仅支持 https:// / h2c:// / udp://（小写）；国内 DoH 若遇密钥轮换滞后请先选 4 关闭"
         echoContent yellow "             mihomo 会忽略 + 后解析器 URL，自动走 proxy-server-nameserver 查询"
         echoContent skyBlue "----------------------------------------------------------------"
-        echoContent yellow "  1. 开启 Cloudflare 动态 ECH (推荐: cloudflare-ech.com+https://dns.alidns.com/dns-query)"
-        echoContent yellow "  2. 开启 Cloudflare 动态 ECH (本地: cloudflare-ech.com+https+local://dns.alidns.com/dns-query)"
-        echoContent yellow "  3. 自定义 ECH 配置          (domain+resolver / resolver URL / 标准 base64)"
+        echoContent yellow "  1. 开启 Cloudflare 动态 ECH (阿里 DoH: cloudflare-ech.com+https://dns.alidns.com/dns-query)"
+        echoContent yellow "  2. 开启 Cloudflare 动态 ECH (腾讯 DoH: cloudflare-ech.com+https://doh.pub/dns-query)"
+        echoContent yellow "  3. 自定义 ECH 配置          (domain+https/h2c/udp://... / resolver URL / 标准 base64)"
         echoContent red    "  4. 关闭 ECH                 (移除配置文件)"
         echoContent skyBlue "----------------------------------------------------------------"
         echoContent skyBlue "  0. 返回站点与证书管理"
@@ -8745,7 +8740,7 @@ manageXHTTPEch() {
             newEch="cloudflare-ech.com+https://dns.alidns.com/dns-query"
             ;;
         2)
-            newEch="cloudflare-ech.com+https+local://dns.alidns.com/dns-query"
+            newEch="cloudflare-ech.com+https://doh.pub/dns-query"
             ;;
         3)
             read -r -p "请输入 ECH 配置 (留空取消): " customInput || return 0
@@ -8755,7 +8750,7 @@ manageXHTTPEch() {
                 continue
             fi
             if ! classifyEchConfig "${customInput}" >/dev/null; then
-                echoContent red " ---> ECH 配置无效，未修改现有配置；支持 domain+resolver / resolver URL / 标准 base64 ECHConfigList"
+                echoContent red " ---> ECH 配置无效，未修改现有配置；支持 domain+https/h2c/udp://... / resolver URL / 标准 base64 ECHConfigList"
                 continue
             fi
             newEch="${customInput}"
@@ -16378,7 +16373,7 @@ menu() {
     readSingBoxConfig >/dev/null 2>&1
 
     echoContent skyBlue "\n╭──────────────────────────────────────────────────────────────╮"
-    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr9          快捷命令: vasma  │"
+    echoContent green   "│  v2ray-agent (修改版) - v3.6.2-pr10         快捷命令: vasma  │"
     echoContent skyBlue "╰──────────────────────────────────────────────────────────────╯"
     showInstallStatus
     checkWgetShowProgress
